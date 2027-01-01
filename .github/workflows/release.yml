@@ -1,0 +1,79 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install project and build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pyinstaller
+
+      - name: Verify tag matches package version
+        shell: pwsh
+        run: |
+          $version = python -c "from mp3standardizer import __version__; print(__version__)"
+          if ("${{ github.ref_name }}" -ne "v$version") {
+            throw "Tag ${{ github.ref_name }} does not match package version v$version"
+          }
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Create PyInstaller entry point
+        shell: pwsh
+        run: |
+          @'
+          from mp3standardizer.cli import main
+
+          if __name__ == "__main__":
+              raise SystemExit(main())
+          '@ | Set-Content -Path build_entry.py -Encoding utf8
+
+      - name: Build Windows executable
+        run: >-
+          python -m PyInstaller --noconfirm --clean --onefile
+          --name mp3std --collect-submodules mp3standardizer build_entry.py
+
+      - name: Smoke test executable
+        shell: pwsh
+        run: |
+          .\dist\mp3std.exe --version
+          .\dist\mp3std.exe doctor --json | Set-Content -Path doctor.json -Encoding utf8
+          python -c "import json; json.load(open('doctor.json', encoding='utf-8-sig'))"
+
+      - name: Create checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash .\dist\mp3std.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  mp3std.exe" | Set-Content -Path .\dist\SHA256SUMS.txt -Encoding ascii
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MP3 Standardizer ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/mp3std.exe
+            dist/SHA256SUMS.txt
