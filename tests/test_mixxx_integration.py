@@ -194,6 +194,7 @@ class QuickIntegrationTests(unittest.TestCase):
             ("bpm", "UPDATE library SET bpm=128 WHERE id=7"),
             ("rating", "UPDATE library SET rating=4 WHERE id=7"),
             ("comment", "UPDATE library SET comment='user note' WHERE id=7"),
+            ("edited title", "UPDATE library SET title='Edited after preview' WHERE id=7"),
             ("play history", "UPDATE library SET timesplayed=1 WHERE id=7"),
             ("key", "UPDATE library SET key='Am' WHERE id=7"),
             ("beatgrid", "UPDATE library SET beats='user beatgrid' WHERE id=7"),
