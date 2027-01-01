@@ -98,6 +98,36 @@ def is_fresh_mixxx_duplicate(con, tr):
     return (not reasons), ', '.join(reasons)
 
 
+def can_delete_track_now(con, item):
+    """Повторно проверить право удаления внутри write-транзакции.
+
+    План может устареть после предпросмотра: Mixxx или пользователь могли
+    добавить метки, анализ или другие данные. При любой неоднозначности
+    удаление запрещается.
+    """
+    loc_id = item.get('loc_id')
+    if loc_id is None:
+        return False, 'нет loc.id'
+
+    location = con.execute(
+        "SELECT location FROM track_locations WHERE id=?", (loc_id,)
+    ).fetchone()
+    if not location:
+        return False, 'запись track_locations уже отсутствует'
+    if mx.norm_key(location['location']) != mx.norm_key(item.get('old_path')):
+        return False, 'путь записи изменился после предпросмотра'
+
+    libraries = con.execute(
+        "SELECT id FROM library WHERE location=? ORDER BY id", (loc_id,)
+    ).fetchall()
+    if len(libraries) != 1:
+        return False, f'ожидалась одна строка library, найдено: {len(libraries)}'
+
+    current = {'loc_id': loc_id, 'lib_id': libraries[0]['id']}
+    fresh, reason = is_fresh_mixxx_duplicate(con, current)
+    return (True, '') if fresh else (False, reason or 'обнаружены пользовательские данные')
+
+
 def load_log_entries(log_path):
     raw = mx.load_jsonl(log_path)
     renames, merges = [], []
@@ -769,18 +799,13 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
             if not cur:
                 result['warnings'].append(f"удаление: запись loc.id={it['loc_id']} уже отсутствует")
                 continue
-            # Revalidate: don't delete tracks that have user data added since preview.
-            # Check via lib_id if available (library row stores cues/playlists/crates/analysis).
-            has_user_data = False
-            if it.get('lib_id') is not None:
-                cues = con.execute("SELECT COUNT(*) FROM cues WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
-                playlists = con.execute("SELECT COUNT(*) FROM PlaylistTracks WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
-                crates = con.execute("SELECT COUNT(*) FROM crate_tracks WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
-                analysis = con.execute("SELECT COUNT(*) FROM track_analysis WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
-                if cues or playlists or crates or analysis:
-                    has_user_data = True
-            if has_user_data:
-                result['warnings'].append(f"пропуск id={it['loc_id']}: запись содержит пользовательские данные (cue/hotcue, плейлист, крейт, анализ); удаление отменено")
+            # Revalidate all user data under BEGIN IMMEDIATE. Never trust the
+            # preview snapshot for destructive operations.
+            safe_to_delete, reason = can_delete_track_now(con, it)
+            if not safe_to_delete:
+                result['warnings'].append(
+                    f"пропуск id={it['loc_id']}: удаление отменено — {reason}"
+                )
                 continue
             info = mx.delete_track_rows(con, it['loc_id'])
             result['deleted'] += 1
