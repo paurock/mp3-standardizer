@@ -13,6 +13,7 @@ import hashlib
 import json
 import ntpath
 import os
+import posixpath
 import shutil
 import sqlite3
 import urllib.parse
@@ -32,10 +33,11 @@ def norm_key(path):
     if not path:
         return ''
     value = str(path)
-    is_windows = bool(ntpath.splitdrive(value)[0]) or '\\' in value
+    drive, _ = ntpath.splitdrive(value)
+    is_windows = bool(drive) or value.startswith('\\\\')
     if is_windows:
-        return ntpath.normpath(value).replace('\\', '/').casefold()
-    return os.path.normpath(value)
+        return ntpath.normcase(ntpath.normpath(value)).replace('\\', '/')
+    return posixpath.normpath(value)
 
 
 def to_db_path(path):
