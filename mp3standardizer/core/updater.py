@@ -19,6 +19,9 @@ from . import mixxx as mx
 # Поля library, которые обновляются из тегов нового файла (только если тег не пустой).
 ALLOWED_META = ('artist', 'title', 'album', 'year', 'genre', 'album_artist', 'composer', 'grouping')
 
+# Метаданные, изменение которых после предпросмотра должно отменять удаление.
+DELETE_SNAPSHOT_FIELDS = (*ALLOWED_META, 'tracknumber')
+
 
 # --------------------------------------------------------------------------- загрузка данных
 
@@ -124,6 +127,19 @@ def can_delete_track_now(con, item):
         return False, f'ожидалась одна строка library, найдено: {len(libraries)}'
 
     current = {'loc_id': loc_id, 'lib_id': libraries[0]['id']}
+    snapshot = item.get('metadata_snapshot') or {}
+    if snapshot:
+        columns = ', '.join(DELETE_SNAPSHOT_FIELDS)
+        row = con.execute(
+            f"SELECT {columns} FROM library WHERE id=?", (current['lib_id'],)
+        ).fetchone()
+        if not row:
+            return False, 'строка library исчезла после предпросмотра'
+        changed = [field for field in DELETE_SNAPSHOT_FIELDS
+                   if row[field] != snapshot.get(field)]
+        if changed:
+            return False, 'метаданные изменились после предпросмотра: ' + ', '.join(changed)
+
     fresh, reason = is_fresh_mixxx_duplicate(con, current)
     return (True, '') if fresh else (False, reason or 'обнаружены пользовательские данные')
 
@@ -210,6 +226,7 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                     items.append({
                         'status': 'conflict_merge_has_user_data', 'loc_id': tr['loc_id'], 'lib_id': tr.get('lib_id'),
                         'old_path': tr['location'], 'merged_into': e.get('merged_into', ''),
+                        'metadata_snapshot': {field: tr.get(field) for field in DELETE_SNAPSHOT_FIELDS},
                         'title': tr.get('title') or '', 'artist': tr.get('artist') or '',
                         'counts': counts, 'entry': e, 'details': [
                             f"запись содержит пользовательские данные: {why}",
@@ -338,6 +355,7 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                 'keep_loc_id': old_tr['loc_id'], 'keep_lib_id': old_tr.get('lib_id'),
                 'old_path': new_tr['location'], 'new_path': '', 'target_path': e['new_path'],
                 'merged_into': e['new_path'], 'audio_md5': h,
+                'metadata_snapshot': {field: new_tr.get(field) for field in DELETE_SNAPSHOT_FIELDS},
                 'title': new_tr.get('title') or '', 'artist': new_tr.get('artist') or '',
                 'counts': counts, 'entry': e, 'auto_duplicate': True,
                 'details': [
