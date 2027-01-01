@@ -175,6 +175,28 @@ class StandardizeHelpersTests(unittest.TestCase):
         with mock.patch.object(sd.time, 'sleep'):
             self.assertIsNone(resolver.lookup_names('THE BEATLES', 'YESTERDAY', 180))
 
+    def test_musicbrainz_rejects_ambiguous_spellings(self):
+        resolver = sd.MetadataResolver()
+        resolver._get_json = lambda url: {
+            'recordings': [
+                {'title': 'Yesterday', 'length': 180000, 'score': 100,
+                 'artist-credit': [{'name': 'The Beatles', 'joinphrase': ''}]},
+                {'title': 'YESTERDAY', 'length': 180000, 'score': 100,
+                 'artist-credit': [{'name': 'THE BEATLES', 'joinphrase': ''}]},
+            ]
+        }
+        with mock.patch.object(sd.time, 'sleep'):
+            self.assertIsNone(resolver.lookup_names('THE BEATLES', 'YESTERDAY', 180))
+
+    def test_musicbrainz_cache_preserves_punctuation(self):
+        resolver = sd.MetadataResolver()
+        calls = []
+        resolver._get_json = lambda url: calls.append(url) or {'recordings': []}
+        with mock.patch.object(sd.time, 'sleep'):
+            self.assertIsNone(resolver.lookup_names('A-B', 'TRACK', 180))
+            self.assertIsNone(resolver.lookup_names('A B', 'TRACK', 180))
+        self.assertEqual(len(calls), 2)
+
 
 if __name__ == '__main__':
     unittest.main()
