@@ -67,10 +67,12 @@ def _insert_track(con, loc_id, lib_id=None, artist='A', title='T', comment=None,
                   color=0, bpm=None, key_='', beats=None, rating=0, timesplayed=0,
                   last_played=None, mixxx_deleted=0, cues=False, playlists=False, crates=False,
                   analysis=False):
+    location = mx.to_db_path(f'C:/Music/{title}.mp3')
+    directory = mx.path_dirname(location)
     con.execute(
         "INSERT INTO track_locations (id, location, filename, directory, filesize, fs_deleted, needs_verification) "
         "VALUES (?, ?, ?, ?, ?, 0, 0)",
-        (loc_id, f'C:/Music/{title}.mp3', f'{title}.mp3', 'C:/Music', 1024))
+        (loc_id, location, f'{title}.mp3', directory, 1024))
     if lib_id is not None:
         con.execute(
             "INSERT INTO library (id, location, artist, title, comment, color, bpm, key, beats, "

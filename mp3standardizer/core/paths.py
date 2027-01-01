@@ -201,7 +201,7 @@ def _ps_mixxx_running():
         out = subprocess.run(['ps', '-A', '-o', 'comm='], capture_output=True, text=True,
                              errors='ignore', timeout=10)
     except Exception:
-        return False
+        return None
     for line in (out.stdout or '').splitlines():
         if _is_mixxx_name(line.strip()):
             return True

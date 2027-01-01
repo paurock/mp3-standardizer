@@ -247,7 +247,7 @@ def cmd_run(args):
     backup_dir = args.backup_dir or mx.default_db_backup_dir()
     old_dupes_dir = args.old_dupes_dir or mx.default_old_dupes_dir()
     do_db = not args.no_db
-    if do_db and not args.preview and mx.is_mixxx_running() is False:
+    if do_db and not args.preview and (mx.is_mixxx_running() is False or mx.is_mixxx_running() is None):
         if not args.yes:
             msg = (f'Будет обработано треков: {len(files)}.\n'
                    f'После стандартизации база Mixxx будет обновлена:\n  {db_path}\n'
@@ -300,7 +300,7 @@ def _doctor_info():
         'mixxx_db_exists': os.path.isfile(db),
         'db_backup_dir': mx.default_db_backup_dir(),
         'old_dupes_dir': mx.default_old_dupes_dir(),
-        'mixxx_running': mx.is_mixxx_running() is True,
+        'mixxx_running': mx.is_mixxx_running(),
         'tkinter': tkinter_ok,
     }
 
@@ -316,7 +316,8 @@ def cmd_doctor(args):
     print(f"База Mixxx:     {info['mixxx_db']}" + ('' if info['mixxx_db_exists'] else '  (не найдена)'))
     print(f"Бэкапы базы:    {info['db_backup_dir']}")
     print(f"Старые дубликаты: {info['old_dupes_dir']}")
-    print(f"Mixxx запущен:  {'да' if info['mixxx_running'] else 'нет'}")
+    st = info['mixxx_running']
+    print(f"Mixxx запущен:  {'да' if st is True else ('неизвестно' if st is None else 'нет')}")
     print(f"Tkinter (GUI):  {'есть' if info['tkinter'] else 'нет'}")
     return EXIT_OK
 
