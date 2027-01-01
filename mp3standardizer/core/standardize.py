@@ -314,7 +314,7 @@ def is_all_caps(s):
 
 
 def title_case(s):
-    """Преобразовать полностью заглавное название в регистр Названия Песни."""
+    """Привести название трека к регистру Названия Песни."""
     word_re = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*", re.UNICODE)
     return word_re.sub(lambda match: match.group(0).lower().capitalize(), clean_text(s))
 
@@ -1205,10 +1205,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         cover_missing = info['apic'] is None
         cover_stub = apic_is_stub(info['apic'])
         need_online = online and (album_junk or album_comp or not year or not genre_raw or cover_missing or cover_stub)
-        need_name_lookup = False
-
-        # Не запускаем Deezer/iTunes для уже готового файла, если MusicBrainz не нужен.
-        if not need_name_lookup and already_standard(info, fields_for_skip, base_name, num_val):
+        if already_standard(info, fields_for_skip, base_name, num_val):
             log(f'[OK] {bname} — уже по стандарту')
             records.append({'src': bname, 'dst': bname, 'status': 'skipped', 'notes': [],
                             'in_library': in_library, 'outside_library': outside_library})
