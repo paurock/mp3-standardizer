@@ -40,8 +40,10 @@ class CollectTests(unittest.TestCase):
             self.assertEqual(got, [os.path.abspath(f1)])
 
     def test_common_folder(self):
-        self.assertEqual(pipe.common_folder([r'C:\Music\a\1.mp3', r'C:\Music\a\2.mp3']),
-                         os.path.commonpath([os.path.dirname(r'C:\Music\a\1.mp3'), os.path.dirname(r'C:\Music\a\2.mp3')]))
+        self.assertEqual(
+            pipe.common_folder([r'C:\Music\a\1.mp3', r'C:\Music\a\2.mp3']),
+            r'C:\Music\a'
+        )
         self.assertEqual(pipe.common_folder([]), '')
 
 
