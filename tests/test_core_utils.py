@@ -163,6 +163,24 @@ class StandardizeHelpersTests(unittest.TestCase):
         self.assertEqual(sd.artist_case('U.S.A.'), 'U.S.A.')
         self.assertEqual(sd.artist_case('A.B.C.D.'), 'A.B.C.D.')
 
+    def test_already_standard_requires_normalized_artist_and_title_tags(self):
+        info = {
+            'ver': 3, 'had_id3v1': False,
+            'frame_ids': ['TIT2', 'TPE1', 'TALB', 'TDRC', 'TCON'],
+            'apic': None, 'path': '/music/The Beatles - Yesterday.mp3',
+            'title': 'YESTERDAY', 'artist': 'THE BEATLES',
+        }
+        fields = {
+            'album_clean': 'Album', 'year': '1965', 'genre_clean': 'Pop',
+            'track': '', 'title_clean': 'Yesterday', 'artist_clean': 'The Beatles',
+        }
+        self.assertFalse(sd.already_standard(
+            info, fields, 'The Beatles - Yesterday.mp3', None))
+        info['title'] = 'Yesterday'
+        info['artist'] = 'The Beatles'
+        self.assertTrue(sd.already_standard(
+            info, fields, 'The Beatles - Yesterday.mp3', None))
+
     def test_canonical_title_requires_same_text(self):
         self.assertEqual(sd.canonical_title('YESTERDAY', 'Yesterday'), 'Yesterday')
         self.assertEqual(sd.canonical_title('YESTERDAY', 'Something'), 'YESTERDAY')

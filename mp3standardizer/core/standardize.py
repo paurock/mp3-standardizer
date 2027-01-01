@@ -397,7 +397,6 @@ def guess_genre(artist, album, title):
         return 'Dance'
     return 'Pop'
 
-
 # --------------------------------------------------------------------------- online metadata
 
 
@@ -743,6 +742,10 @@ def already_standard(info, fields, base_name, number):
         return False
     ids = set(info['frame_ids'])
     if not {'TIT2', 'TPE1', 'TALB', 'TDRC', 'TCON'} <= ids:
+        return False
+    if fields.get('title_clean') and clean_text(info['title']) != fields['title_clean']:
+        return False
+    if fields.get('artist_clean') and clean_text(info['artist']) != fields['artist_clean']:
         return False
     if 'TYER' in ids or 'TDAT' in ids:
         return False
@@ -1216,6 +1219,8 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
             notes.append(f'исполнитель (Title Case): «{artist}» → «{normalized_artist}»')
             artist = normalized_artist
 
+        fields_for_skip.update({'artist_clean': artist, 'title_clean': title})
+
         normalized_title = title_case(title)
         if normalized_title != title:
             notes.append(f'название (Title Case): «{title}» → «{normalized_title}»')
@@ -1268,6 +1273,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
             cand_cover_url = cand.get('cover') or ''
 
         base_name = sanitize_name(f'{artist} - {title}.mp3')
+        fields_for_skip.update({'artist_clean': artist, 'title_clean': title})
         if (title == clean_text(info['title']) and artist == clean_text(info['artist'])
                 and already_standard(info, fields_for_skip, base_name, num_val)):
             log(f'[OK] {bname} — уже по стандарту')
