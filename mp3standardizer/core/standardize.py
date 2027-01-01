@@ -319,6 +319,20 @@ def title_case(s):
     return word_re.sub(lambda match: match.group(0).lower().capitalize(), clean_text(s))
 
 
+_DOTTED_INITIALS_RE = re.compile(r'(?:[^\W\d_]\.){2,}', re.UNICODE)
+
+
+def artist_case(s):
+    """Нормализовать регистр полного имени исполнителя по числу букв."""
+    artist = clean_text(s)
+    if not artist:
+        return ''
+    letter_count = sum(char.isalpha() for char in artist)
+    if letter_count <= 4 or _DOTTED_INITIALS_RE.fullmatch(artist):
+        return artist
+    return title_case(artist)
+
+
 def title_keys(s):
     s = clean_text(s).lower().replace('ё', 'е')
     full = re.sub(r'[^\w\s]', ' ', s)
@@ -1196,6 +1210,11 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
             records.append({'src': bname, 'dst': '', 'status': 'check', 'notes': notes,
                             'in_library': in_library, 'outside_library': outside_library})
             continue
+
+        normalized_artist = artist_case(artist)
+        if normalized_artist != artist:
+            notes.append(f'исполнитель (Title Case): «{artist}» → «{normalized_artist}»')
+            artist = normalized_artist
 
         normalized_title = title_case(title)
         if normalized_title != title:

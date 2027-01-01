@@ -150,6 +150,19 @@ class StandardizeHelpersTests(unittest.TestCase):
         self.assertEqual(sd.title_case('The Beatles'), 'The Beatles')
         self.assertEqual(sd.title_case('the show must go on'), 'The Show Must Go On')
 
+    def test_artist_case_uses_total_letter_count(self):
+        self.assertEqual(sd.artist_case('ABBA'), 'ABBA')
+        self.assertEqual(sd.artist_case('AC'), 'AC')
+        self.assertEqual(sd.artist_case('AC/DC'), 'AC/DC')
+        self.assertEqual(sd.artist_case('THE BEATLES'), 'The Beatles')
+        self.assertEqual(sd.artist_case('METALLICA'), 'Metallica')
+        self.assertEqual(sd.artist_case('LINKIN PARK'), 'Linkin Park')
+        self.assertEqual(sd.artist_case('GUNS N ROSES'), 'Guns N Roses')
+
+    def test_artist_case_preserves_dotted_initials(self):
+        self.assertEqual(sd.artist_case('U.S.A.'), 'U.S.A.')
+        self.assertEqual(sd.artist_case('A.B.C.D.'), 'A.B.C.D.')
+
     def test_canonical_title_requires_same_text(self):
         self.assertEqual(sd.canonical_title('YESTERDAY', 'Yesterday'), 'Yesterday')
         self.assertEqual(sd.canonical_title('YESTERDAY', 'Something'), 'YESTERDAY')
