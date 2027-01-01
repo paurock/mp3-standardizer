@@ -216,7 +216,7 @@ class QuickIntegrationTests(unittest.TestCase):
                         'old_path': mx.to_db_path('C:/Music/StalePlan.mp3'),
                         'merged_into': mx.to_db_path('C:/Music/Original.mp3'),
                         'status': 'merged',
-                    }) + '\\n')
+                    }) + '\n')
 
                 plan = up.build_plan(db_path=db, log_path=log_path, scan_library=False)
                 self.assertEqual([i['status'] for i in plan['items']], ['delete_merged'])
