@@ -28,6 +28,7 @@ from .core import paths
 from .core import pipeline as pipe
 from .core import standardize as sd
 from .core import updater as up
+from .core import selfupdate as su
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -98,6 +99,46 @@ def _conflict_resolver(mode):
 
 def _stdlib_ok():
     return True
+
+
+def _maybe_check_updates(args):
+    """Выполнить проверку обновления при запуске (если включено)."""
+    if getattr(args, 'no_update_check', False):
+        return
+    if not su.should_check(disabled=getattr(args, 'no_update_check', False)):
+        return
+    if not su.auto_check_enabled():
+        return
+    try:
+        info = su.check_update(timeout=su.STARTUP_TIMEOUT)
+    except Exception:  # не критично, приложение продолжает работу
+        return
+    if not info.get('available'):
+        return
+    print()
+    print('=' * 60)
+    print(f'Доступно обновление: {info["latest"]} (текущая версия: {info["current"]})')
+    print(f'Ссылка: {info["html_url"]}')
+    print('=' * 60)
+    print('Рекомендуется обновить перед следующим запуском.')
+    print('Можно запустить: mp3std --check-updates')
+    print('Для отключения: mp3std --no-update-check')
+    print()
+
+
+def cmd_check_updates(args):
+    """Проверить обновления и завершить работу (неинтерактивно)."""
+    info = su.check_update(timeout=su.CHECK_TIMEOUT)
+    if getattr(args, 'json', False):
+        _print_json(info)
+    elif info.get('error'):
+        print(f"Не удалось проверить обновления: {info['error']}", file=sys.stderr)
+    elif info.get('available'):
+        print(f"Доступно обновление: {info['latest']} (текущая версия: {info['current']})")
+        print(f"Страница релиза: {info['html_url']}")
+    else:
+        print(f"Установлена последняя версия: {info['current']}")
+    return EXIT_OK if not info.get('error') else EXIT_ERROR
 
 
 # --------------------------------------------------------------------------- standardize
@@ -357,6 +398,10 @@ def build_parser():
         description='MP3 Standardizer + Mixxx Path Updater: стандартизация имён и тегов MP3 и '
                     'безопасное обновление базы Mixxx. Командная строка работает без окна и Tkinter.')
     ap.add_argument('--version', action='version', version=f'mp3std {__version__}')
+    ap.add_argument('--check-updates', action='store_true',
+                    help='проверить наличие обновления и завершить работу')
+    ap.add_argument('--no-update-check', action='store_true',
+                    help='отключить автоматическую проверку обновлений при запуске')
     sub = ap.add_subparsers(dest='command', metavar='КОМАНДА')
 
     # standardize
@@ -415,6 +460,11 @@ def build_parser():
                    choices=('pipeline', 'standardize', 'update-db'), help='какое окно открыть')
     p.add_argument('--path', default='', help='папка для окна standardize')
     p.set_defaults(func=cmd_gui)
+
+    # --no-update-check принимается и до, и после команды
+    for sub_action in sub.choices.values():
+        sub_action.add_argument('--no-update-check', action='store_true', default=argparse.SUPPRESS,
+                                help='отключить автоматическую проверку обновлений при запуске')
     return ap
 
 
@@ -422,7 +472,10 @@ def main(argv=None):
     _setup_stdout()
     ap = build_parser()
     args = ap.parse_args(argv)
+    if getattr(args, 'check_updates', False):
+        return cmd_check_updates(args)
     if not getattr(args, 'func', None):
         ap.print_help()
         return EXIT_USAGE
+    _maybe_check_updates(args)
     return args.func(args)

@@ -9,5 +9,6 @@
   * mixxx      — чтение базы Mixxx, журнал переименований, бэкап SQLite;
   * standardize — process_folder(...) и парсер/писатель ID3;
   * updater    — build_plan(...) / apply_plan(...) для базы Mixxx;
-  * pipeline   — run_pipeline(...) и сбор списка MP3 для пайплайна.
+  * pipeline   — run_pipeline(...) и сбор списка MP3 для пайплайна;
+  * selfupdate — автообновление из GitHub Releases (проверка, скачивание, установка).
 """
