@@ -312,6 +312,13 @@ def is_all_caps(s):
     return bool(letters) and all(ch.isupper() for ch in letters)
 
 
+
+def title_case(s):
+    """Преобразовать полностью заглавное название в регистр Названия Песни."""
+    word_re = re.compile(r"[^\\W\\d_]+(?:['’][^\\W\\d_]+)*", re.UNICODE)
+    return word_re.sub(lambda match: match.group(0).lower().capitalize(), clean_text(s))
+
+
 def title_keys(s):
     s = clean_text(s).lower().replace('ё', 'е')
     full = re.sub(r'[^\w\s]', ' ', s)
@@ -1198,7 +1205,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         cover_missing = info['apic'] is None
         cover_stub = apic_is_stub(info['apic'])
         need_online = online and (album_junk or album_comp or not year or not genre_raw or cover_missing or cover_stub)
-        need_name_lookup = online and (is_all_caps(artist) or is_all_caps(title))
+        need_name_lookup = is_all_caps(title)
 
         # Не запускаем Deezer/iTunes для уже готового файла, если MusicBrainz не нужен.
         if not need_name_lookup and already_standard(info, fields_for_skip, base_name, num_val):
@@ -1239,20 +1246,20 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                     new_year = c_year
             cand_cover_url = cand.get('cover') or ''
 
-        if need_name_lookup and resolver is not None:
-            try:
-                names = resolver.lookup_names(artist, title, info['duration'])
-                if names:
-                    canonical_artist_name = canonical_artist(artist, names.get('artist'))
-                    canonical_track_title = canonical_title(title, names.get('title'))
-                    if canonical_artist_name != artist:
-                        notes.append(f'исполнитель по MusicBrainz: «{artist}» → «{canonical_artist_name}»')
-                        artist = canonical_artist_name
-                    if canonical_track_title != title:
-                        notes.append(f'название по MusicBrainz: «{title}» → «{canonical_track_title}»')
-                        title = canonical_track_title
-            except Exception as e:
-                notes.append(f'поиск написания в MusicBrainz не удался: {e}')
+        if need_name_lookup:
+            canonical_track_title = ''
+            if online and resolver is not None:
+                try:
+                    names = resolver.lookup_names(artist, title, info['duration'])
+                    if names:
+                        canonical_track_title = canonical_title(title, names.get('title'))
+                except Exception as e:
+                    notes.append(f'поиск написания в MusicBrainz не удался: {e}')
+            normalized_title = canonical_track_title or title_case(title)
+            if normalized_title != title:
+                source = 'MusicBrainz' if canonical_track_title else 'автоматически'
+                notes.append(f'название ({source}): «{title}» → «{normalized_title}»')
+                title = normalized_title
 
         base_name = sanitize_name(f'{artist} - {title}.mp3')
         if (title == clean_text(info['title']) and artist == clean_text(info['artist'])
