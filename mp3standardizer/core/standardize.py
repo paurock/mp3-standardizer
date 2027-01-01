@@ -525,7 +525,7 @@ class MetadataResolver:
 
     def _musicbrainz_names(self, artist, title, duration):
         """Найти точное совпадение записи в MusicBrainz и вернуть её официальные credit/title."""
-        key = (norm_key(artist), norm_key(title), round(duration or 0))
+        key = (_case_key(artist), _case_key(title), round(duration or 0))
         if key in self.musicbrainz_cache:
             return self.musicbrainz_cache[key]
 
@@ -560,7 +560,7 @@ class MetadataResolver:
             if not candidate_title or not candidate_artist:
                 continue
             # Для автоматической замены регистра принимаем только точное совпадение
-            # исполнителя и названия после удаления регистра/пунктуации.
+            # исполнителя и названия без учёта регистра, но с сохранением пунктуации.
             if _case_key(candidate_title) != _case_key(title):
                 continue
             if _case_key(candidate_artist) != _case_key(artist):
