@@ -148,6 +148,7 @@ class StandardizeHelpersTests(unittest.TestCase):
         self.assertEqual(sd.title_case('ПЕСНЯ О ЛЮБВИ'), 'Песня О Любви')
         self.assertEqual(sd.title_case("DON'T STOP"), "Don't Stop")
         self.assertEqual(sd.title_case('The Beatles'), 'The Beatles')
+        self.assertEqual(sd.title_case('the show must go on'), 'The Show Must Go On')
 
     def test_canonical_title_requires_same_text(self):
         self.assertEqual(sd.canonical_title('YESTERDAY', 'Yesterday'), 'Yesterday')
