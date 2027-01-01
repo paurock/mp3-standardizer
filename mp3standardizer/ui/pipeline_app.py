@@ -6,6 +6,7 @@
 """
 import os
 import queue
+import sys
 import threading
 import traceback
 import tkinter as tk
@@ -792,9 +793,149 @@ class PipelineApp:
 # --------------------------------------------------------------------------- запуск
 
 
-def run_gui():
+def run_gui(check_updates=False):
     root = tk.Tk()
     app = PipelineApp(root)
     # ссылка на приложение не даёт сборщику мусора удалить его во время mainloop
     root._pipeline_app = app
+    if check_updates:
+        root.after(300, lambda: _maybe_show_update(root))
     root.mainloop()
+
+
+# --------------------------------------------------------------------------- автообновление
+
+
+def _maybe_show_update(root):
+    """Проверить обновления в фоне и показать диалог, если доступно."""
+    if not getattr(sys, 'frozen', False):
+        return
+    state = {'done': False, 'info': None}
+
+    def worker():
+        try:
+            from ..core import selfupdate as su
+            if su.should_check() and su.auto_check_enabled():
+                state['info'] = su.check_update(timeout=su.STARTUP_TIMEOUT)
+        except Exception:
+            state['info'] = None
+        finally:
+            state['done'] = True
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def poll():
+        if not state['done']:
+            root.after(400, poll)
+            return
+        info = state['info']
+        if info and info.get('available'):
+            try:
+                _show_update_dialog(root, info)
+            except Exception:
+                pass
+
+    root.after(400, poll)
+
+
+def _show_update_dialog(root, info):
+    """Диалог «Обновить / Позже» с прогрессом загрузки и проверкой SHA-256."""
+    from ..core import selfupdate as su
+
+    dlg = tk.Toplevel(root)
+    dlg.title('Доступно обновление')
+    try:
+        dlg.transient(root)
+    except Exception:
+        pass
+    dlg.resizable(False, False)
+
+    body = ttk.Frame(dlg, padding=16)
+    body.pack(fill='both', expand=True)
+
+    cur = info.get('current', '')
+    new = info.get('latest', '')
+    ttk.Label(body, text='Доступна новая версия MP3 Standardizer',
+              font=('Segoe UI', 11, 'bold')).pack(anchor='w')
+    ttk.Label(body, text=f'Текущая версия: {cur}\nНовая версия: {new}').pack(anchor='w', pady=(6, 12))
+
+    prog = ttk.Progressbar(body, mode='determinate', maximum=100, value=0, length=380)
+    prog.pack(fill='x', pady=(0, 6))
+    status_var = tk.StringVar(value='')
+    ttk.Label(body, textvariable=status_var).pack(anchor='w', pady=(0, 12))
+
+    btns = ttk.Frame(body)
+    btns.pack(fill='x')
+    update_btn = ttk.Button(btns, text='Обновить', style='Accent.TButton')
+    later_btn = ttk.Button(btns, text='Позже', command=dlg.destroy)
+    update_btn.pack(side='right')
+    later_btn.pack(side='right', padx=(0, 8))
+
+    q = queue.Queue()
+
+    def poll():
+        try:
+            while True:
+                item = q.get_nowait()
+                kind = item[0]
+                if kind == 'progress':
+                    _, done, total = item
+                    if total:
+                        prog.configure(mode='determinate', maximum=total, value=done)
+                        status_var.set(f'Загружено {done * 100 // max(total, 1)}%')
+                    else:
+                        status_var.set(f'Загружено {done // 1024} КБ')
+                elif kind == 'ready':
+                    res = item[1]
+                    if not dlg.winfo_exists():
+                        return
+                    status_var.set('Загрузка завершена, SHA-256 проверен.')
+                    ans = messagebox.askyesno(
+                        'Обновление готово',
+                        f'Обновление {new} скачано и проверено.\n\n'
+                        'Перезапустить приложение для установки?',
+                        parent=dlg)
+                    if not ans:
+                        dlg.destroy()
+                        return
+                    try:
+                        updater = su.ensure_updater_exe(info)
+                        su.launch_updater(updater, sys.executable, res['path'],
+                                          res['sha256'], wait_pid=os.getpid())
+                        status_var.set('Перезапуск…')
+                        dlg.destroy()
+                        root.after(150, root.destroy)
+                    except Exception as ex:
+                        messagebox.showerror('Ошибка обновления',
+                                             f'Не удалось установить обновление:\n{ex}', parent=dlg)
+                        dlg.destroy()
+                elif kind == 'error':
+                    if dlg.winfo_exists():
+                        messagebox.showerror('Ошибка обновления',
+                                             f'Не удалось загрузить обновление:\n{item[1]}', parent=dlg)
+                        dlg.destroy()
+        except queue.Empty:
+            pass
+        try:
+            if dlg.winfo_exists():
+                dlg.after(100, poll)
+        except Exception:
+            pass
+
+    def start_update():
+        update_btn.configure(state='disabled')
+        later_btn.configure(state='disabled')
+        status_var.set('Скачивание обновления…')
+
+        def worker():
+            try:
+                res = su.prepare_update(info, progress_cb=lambda d, t: q.put(('progress', d, t)))
+                su.ensure_updater_exe(info)
+                q.put(('ready', res))
+            except Exception as ex:
+                q.put(('error', str(ex)))
+
+        threading.Thread(target=worker, daemon=True).start()
+        dlg.after(100, poll)
+
+    update_btn.configure(command=start_update)
