@@ -171,7 +171,7 @@ class StandardizeHelpersTests(unittest.TestCase):
                 'artist-credit': [{'name': 'The Beatles', 'joinphrase': ''}],
             }]
         }
-        with unittest.mock.patch.object(sd.time, 'sleep'):
+        with mock.patch.object(sd.time, 'sleep'):
             self.assertIsNone(resolver.lookup_names('THE BEATLES', 'YESTERDAY', 180))
 
 
