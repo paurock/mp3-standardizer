@@ -41,11 +41,12 @@ class LayerTests(unittest.TestCase):
         self.assertEqual(res.stdout.strip(), 'ok')
 
     def test_legacy_version_flags(self):
+        expected_version = __import__('mp3standardizer').__version__
         for script in ('standardize_names.py', 'mixxx_path_updater.py', 'mp3_pipeline.py'):
             res = subprocess.run([sys.executable, os.path.join(ROOT, script), '--version'],
                                  cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f'{script}: {res.stderr}')
-            self.assertIn('1.0.0', res.stdout)
+            self.assertIn(expected_version, res.stdout)
 
 
 if __name__ == '__main__':

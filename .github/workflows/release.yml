@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  windows:
+  build-windows:
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -41,7 +41,7 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Create PyInstaller entry point
+      - name: Create PyInstaller entry point for CLI
         shell: pwsh
         run: |
           @'
@@ -49,25 +49,91 @@ jobs:
 
           if __name__ == "__main__":
               raise SystemExit(main())
-          '@ | Set-Content -Path build_entry.py -Encoding utf8
+          '@ | Set-Content -Path entry_cli.py -Encoding utf8
 
-      - name: Build Windows executable
+      - name: Create PyInstaller entry point for GUI
+        shell: pwsh
+        run: |
+          @'
+          from mp3standardizer.ui.pipeline_app import run_gui
+
+          if __name__ == "__main__":
+              run_gui()
+          '@ | Set-Content -Path entry_gui.py -Encoding utf8
+
+      - name: Build Windows CLI executable
         run: >-
           python -m PyInstaller --noconfirm --clean --onefile
-          --name mp3std --collect-submodules mp3standardizer build_entry.py
+          --name mp3std_cli --collect-submodules mp3standardizer entry_cli.py
 
-      - name: Smoke test executable
+      - name: Build Windows GUI executable
+        run: >-
+          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          --name mp3std_gui --collect-submodules mp3standardizer entry_gui.py
+
+      - name: Smoke test CLI executable
         shell: pwsh
         run: |
-          .\dist\mp3std.exe --version
-          .\dist\mp3std.exe doctor --json | Set-Content -Path doctor.json -Encoding utf8
+          .\dist\mp3std_cli.exe --version
+          .\dist\mp3std_cli.exe doctor --json | Set-Content -Path doctor.json -Encoding utf8
           python -c "import json; json.load(open('doctor.json', encoding='utf-8-sig'))"
 
-      - name: Create checksum
+      - name: Smoke test GUI executable
         shell: pwsh
         run: |
-          $hash = (Get-FileHash .\dist\mp3std.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  mp3std.exe" | Set-Content -Path .\dist\SHA256SUMS.txt -Encoding ascii
+          if (-not (Test-Path .\dist\mp3std_gui.exe)) {
+            throw "GUI executable missing"
+          }
+          Write-Host "GUI executable present"
+
+      - name: Create checksums
+        shell: pwsh
+        run: |
+          $hashes = @()
+          foreach ($file in (Get-ChildItem .\dist\mp3std_*.exe)) {
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
+            $hashes += "$hash  $($file.Name)"
+          }
+          $hashes | Set-Content -Path .\dist\SHA256SUMS.txt -Encoding ascii
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mp3std_cli-windows
+          path: |
+            dist/mp3std_cli.exe
+            dist/SHA256SUMS.txt
+
+      - name: Upload GUI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mp3std_gui-windows
+          path: |
+            dist/mp3std_gui.exe
+
+  publish-release:
+    needs: build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download CLI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mp3std_cli-windows
+          path: dist
+
+      - name: Download GUI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mp3std_gui-windows
+          path: dist
+
+      - name: Combine checksums
+        shell: pwsh
+        run: |
+          $guiHash = (Get-FileHash dist/mp3std_gui.exe -Algorithm SHA256).Hash.ToLower()
+          $cliHash = (Get-FileHash dist/mp3std_cli.exe -Algorithm SHA256).Hash.ToLower()
+          "$guiHash  mp3std_gui.exe`n$cliHash  mp3std_cli.exe" | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
+          cat dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -75,5 +141,6 @@ jobs:
           name: MP3 Standardizer ${{ github.ref_name }}
           generate_release_notes: true
           files: |
-            dist/mp3std.exe
+            dist/mp3std_gui.exe
+            dist/mp3std_cli.exe
             dist/SHA256SUMS.txt
