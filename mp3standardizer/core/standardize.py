@@ -1197,6 +1197,11 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                             'in_library': in_library, 'outside_library': outside_library})
             continue
 
+        normalized_title = title_case(title)
+        if normalized_title != title:
+            notes.append(f'название (Title Case): «{title}» → «{normalized_title}»')
+            title = normalized_title
+
         base_name = sanitize_name(f'{artist} - {title}.mp3')
         num_val = idx * 10 if number else None
 
@@ -1242,11 +1247,6 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                 if not new_year and c_year:
                     new_year = c_year
             cand_cover_url = cand.get('cover') or ''
-
-        normalized_title = title_case(title)
-        if normalized_title != title:
-            notes.append(f'название (Title Case): «{title}» → «{normalized_title}»')
-            title = normalized_title
 
         base_name = sanitize_name(f'{artist} - {title}.mp3')
         if (title == clean_text(info['title']) and artist == clean_text(info['artist'])
