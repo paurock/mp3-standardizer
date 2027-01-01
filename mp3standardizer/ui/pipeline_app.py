@@ -518,9 +518,13 @@ class PipelineApp:
             return
         if self.running:
             return
-        if mx.is_mixxx_running():
+        state = mx.is_mixxx_running()
+        if state is True:
             self.mixxx_status_lbl.configure(
                 text='⚠ Mixxx сейчас запущен — перед запуском закройте Mixxx.', style='Error.TLabel')
+        elif state is None:
+            self.mixxx_status_lbl.configure(
+                text='⚠ Не удалось проверить Mixxx — закройте его перед запуском.', style='Error.TLabel')
         else:
             self.mixxx_status_lbl.configure(
                 text='✓ Mixxx не запущен — можно продолжать.', style='Success.TLabel')
@@ -550,7 +554,7 @@ class PipelineApp:
         if not files:
             messagebox.showwarning('Шаг 2', 'Не отмечено ни одного трека.', parent=self.root)
             return
-        if mx.is_mixxx_running():
+        if mx.is_mixxx_running() is not False:
             messagebox.showwarning(
                 'Mixxx запущен',
                 'Mixxx сейчас запущен. Закройте Mixxx и повторите — иначе база и файлы могут разойтись.',

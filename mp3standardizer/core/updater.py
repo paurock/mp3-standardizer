@@ -109,7 +109,7 @@ def load_log_entries(log_path):
             if e.get('status') in ('updated', 'check') and e.get('old_path') and e.get('new_path'):
                 renames.append(e)
         elif action == 'merged_away':
-            if e.get('old_path'):
+            if e.get('status') == 'merged' and e.get('old_path'):
                 merges.append(e)
     return renames, merges
 
@@ -175,16 +175,29 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                     continue
                 deleted_loc_ids.add(tr['loc_id'])
                 counts = track_counts(con, tr)
-                items.append({
-                    'status': 'delete_merged', 'loc_id': tr['loc_id'], 'lib_id': tr.get('lib_id'),
-                    'old_path': tr['location'], 'merged_into': e.get('merged_into', ''),
-                    'title': tr.get('title') or '', 'artist': tr.get('artist') or '',
-                    'counts': counts, 'entry': e, 'details': [
-                        f"слияние: запись будет удалена; файл оставлен: {e.get('merged_into', '')}",
-                        f"будут удалены: метки/хоткью {counts['cues']}, плейлисты {counts['playlists']}, "
-                        f"крейты {counts['crates']}, анализ {counts['analysis']}",
-                    ],
-                })
+                fresh, why = is_fresh_mixxx_duplicate(con, tr)
+                if not fresh:
+                    items.append({
+                        'status': 'conflict_merge_has_user_data', 'loc_id': tr['loc_id'], 'lib_id': tr.get('lib_id'),
+                        'old_path': tr['location'], 'merged_into': e.get('merged_into', ''),
+                        'title': tr.get('title') or '', 'artist': tr.get('artist') or '',
+                        'counts': counts, 'entry': e, 'details': [
+                            f"запись содержит пользовательские данные: {why}",
+                            f"старые метки/плейлисты/крейты/анализ: {counts['cues']}, {counts['playlists']}, "
+                            f"{counts['crates']}, {counts['analysis']}",
+                        ],
+                    })
+                else:
+                    items.append({
+                        'status': 'delete_merged', 'loc_id': tr['loc_id'], 'lib_id': tr.get('lib_id'),
+                        'old_path': tr['location'], 'merged_into': e.get('merged_into', ''),
+                        'title': tr.get('title') or '', 'artist': tr.get('artist') or '',
+                        'counts': counts, 'entry': e, 'details': [
+                            f"слияние: запись будет удалена; файл оставлен: {e.get('merged_into', '')}",
+                            f"будут удалены: метки/хоткью {counts['cues']}, плейлисты {counts['playlists']}, "
+                            f"крейты {counts['crates']}, анализ {counts['analysis']}",
+                        ],
+                    })
             elif e.get('in_library'):
                 items.append({
                     'status': 'conflict_merge_not_found', 'loc_id': None, 'lib_id': None,
@@ -596,6 +609,7 @@ STATUS_LABEL = {
     'conflict_path_claimed': 'КОНФЛИКТ: файл уже сопоставлен с другим треком',
     'conflict_read_error': 'ОШИБКА ЧТЕНИЯ НОВОГО ФАЙЛА',
     'conflict_merge_not_found': 'КОНФЛИКТ: запись для слияния не найдена',
+    'conflict_merge_has_user_data': 'КОНФЛИКТ: запись содержит пользовательские данные (не удалить)',
     'not_found': 'НЕ НАЙДЕНО',
 }
 
@@ -723,8 +737,8 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
     if c['update'] + c['metadata'] + c['delete_merged'] + c['delete_auto_duplicate'] == 0:
         return {'applied': 0, 'metadata_only': 0, 'deleted': 0, 'moved_old': [], 'warnings': [],
                 'backup': '', 'report': '', 'integrity': 'не требовалось'}
-    if mx.is_mixxx_running():
-        raise RuntimeError('Mixxx запущен. Закройте Mixxx и повторите обновление базы.')
+    if mx.is_mixxx_running() is not False:
+        raise RuntimeError('Mixxx запущен (или состояние не определено). Закройте Mixxx и повторите обновление базы.')
 
     db_path = plan['db_path']
     backup_dir = os.path.abspath(backup_dir or mx.default_db_backup_dir())
@@ -754,6 +768,19 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
             cur = con.execute("SELECT id, location FROM track_locations WHERE id=?", (it['loc_id'],)).fetchone()
             if not cur:
                 result['warnings'].append(f"удаление: запись loc.id={it['loc_id']} уже отсутствует")
+                continue
+            # Revalidate: don't delete tracks that have user data added since preview.
+            # Check via lib_id if available (library row stores cues/playlists/crates/analysis).
+            has_user_data = False
+            if it.get('lib_id') is not None:
+                cues = con.execute("SELECT COUNT(*) FROM cues WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
+                playlists = con.execute("SELECT COUNT(*) FROM PlaylistTracks WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
+                crates = con.execute("SELECT COUNT(*) FROM crate_tracks WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
+                analysis = con.execute("SELECT COUNT(*) FROM track_analysis WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
+                if cues or playlists or crates or analysis:
+                    has_user_data = True
+            if has_user_data:
+                result['warnings'].append(f"пропуск id={it['loc_id']}: запись содержит пользовательские данные (cue/hotcue, плейлист, крейт, анализ); удаление отменено")
                 continue
             info = mx.delete_track_rows(con, it['loc_id'])
             result['deleted'] += 1

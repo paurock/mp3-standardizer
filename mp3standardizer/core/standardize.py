@@ -957,7 +957,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
     if mixxx.error:
         raise SystemExit(f'Не удалось открыть базу Mixxx: {mixxx.error}')
     library_roots = mixxx.roots()
-    if (not preview) and mx.is_mixxx_running():
+    if (not preview) and mx.is_mixxx_running() is not False:
         mixxx.close()
         raise SystemExit('Mixxx запущен. Закройте Mixxx и повторите стандартизацию.')
 
@@ -981,6 +981,17 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                 mx.append_jsonl(run_log_path, e)
             except Exception:
                 pass
+
+    def wal_write_pending(entry):
+        """Записать 'pending' интент в журнал перед мутей."""
+        if preview:
+            return
+        e = dict(entry)
+        e['status'] = 'pending'
+        try:
+            mx.append_jsonl(permanent_log, e)
+        except Exception:
+            pass
 
     def db_original_for(current_path):
         return current_to_orig.get(mx.norm_key(current_path), current_path)
@@ -1236,6 +1247,22 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                 if winner == 'existing':
                     # проигрывает текущий файл
                     loser_orig = old_abs
+                    wal_write_pending({
+                        'action': 'merged_away',
+                        'old_path': mx.to_db_path(loser_orig),
+                        'new_path': '',
+                        'merged_into': mx.to_db_path(existing_path),
+                        'old_basename': bname,
+                        'new_basename': os.path.basename(existing_path),
+                        'audio_md5': audio_md5,
+                        'old_size': old_size,
+                        'new_size': old_size,
+                        'status': 'pending',
+                        'in_library': in_library,
+                        'outside_library': outside_library,
+                        'path_changed': False,
+                        'notes': ['слияние: оставлен существующий файл B']
+                    })
                     try:
                         if not preview:
                             _copy_loser_to_backup(old_abs, backup_root)
@@ -1272,6 +1299,22 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                         loser_size = os.path.getsize(loser_path)
                     except OSError:
                         pass
+                    wal_write_pending({
+                        'action': 'merged_away',
+                        'old_path': mx.to_db_path(loser_orig),
+                        'new_path': '',
+                        'merged_into': mx.to_db_path(occupied_path),
+                        'old_basename': os.path.basename(loser_path),
+                        'new_basename': want_name,
+                        'audio_md5': ex_md5,
+                        'old_size': loser_size,
+                        'new_size': loser_size,
+                        'status': 'pending',
+                        'in_library': bool(ctx['existing'].get('in_db')),
+                        'outside_library': False,
+                        'path_changed': False,
+                        'notes': ['слияние: оставлен текущий файл A']
+                    })
                     try:
                         if not preview:
                             _copy_loser_to_backup(loser_path, backup_root)
@@ -1357,6 +1400,22 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         bak = os.path.join(backup_dir, bname)
         if not os.path.exists(bak):
             shutil.copy2(old_abs, bak)
+        wal_write_pending({
+            'action': 'rename',
+            'old_path': mx.to_db_path(old_abs),
+            'new_path': mx.to_db_path(dst),
+            'old_basename': bname,
+            'new_basename': final_name,
+            'audio_md5': audio_md5,
+            'old_size': old_size,
+            'new_size': old_size,
+            'status': status,
+            'in_library': in_library,
+            'outside_library': outside_library,
+            'path_changed': os.path.abspath(dst) != os.path.abspath(old_abs),
+            'conflict': conflict_action,
+            'notes': notes
+        })
         tmp = old_abs + '.tmp'
         with open(tmp, 'wb') as f:
             f.write(new_bytes)
