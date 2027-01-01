@@ -577,7 +577,14 @@ class MetadataResolver:
                 'source': 'musicbrainz',
             })
 
-        result = max(matches, key=lambda item: item['score'], default=None)
+        if not matches:
+            result = None
+        else:
+            best_score = max(item['score'] for item in matches)
+            best_matches = [item for item in matches if item['score'] == best_score]
+            spellings = {(item['artist'], item['title']) for item in best_matches}
+            # Несколько вариантов написания с одинаковым лучшим score — неоднозначность.
+            result = best_matches[0] if len(spellings) == 1 else None
         self.musicbrainz_cache[key] = result
         return result
 
@@ -1192,6 +1199,14 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         cover_stub = apic_is_stub(info['apic'])
         need_online = online and (album_junk or album_comp or not year or not genre_raw or cover_missing or cover_stub)
         need_name_lookup = online and (is_all_caps(artist) or is_all_caps(title))
+
+        # Не запускаем Deezer/iTunes для уже готового файла, если MusicBrainz не нужен.
+        if not need_name_lookup and already_standard(info, fields_for_skip, base_name, num_val):
+            log(f'[OK] {bname} — уже по стандарту')
+            records.append({'src': bname, 'dst': bname, 'status': 'skipped', 'notes': [],
+                            'in_library': in_library, 'outside_library': outside_library})
+            continue
+
         cand = None
         if need_online and resolver is not None:
             try:
