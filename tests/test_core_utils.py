@@ -144,6 +144,7 @@ class StandardizeHelpersTests(unittest.TestCase):
         self.assertEqual(sd.canonical_title('YESTERDAY', 'Yesterday'), 'Yesterday')
         self.assertEqual(sd.canonical_title('YESTERDAY', 'Something'), 'YESTERDAY')
         self.assertEqual(sd.canonical_title('ПЕСНЯ', 'Song'), 'ПЕСНЯ')
+        self.assertEqual(sd.canonical_title('P!NK', 'Pink'), 'P!NK')
 
     def test_musicbrainz_returns_official_credit_and_title(self):
         resolver = sd.MetadataResolver()
