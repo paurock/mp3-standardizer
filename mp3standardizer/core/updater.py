@@ -239,7 +239,8 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                         'status': 'delete_merged', 'loc_id': tr['loc_id'], 'lib_id': tr.get('lib_id'),
                         'old_path': tr['location'], 'merged_into': e.get('merged_into', ''),
                         'title': tr.get('title') or '', 'artist': tr.get('artist') or '',
-                        'counts': counts, 'entry': e, 'details': [
+                        'counts': counts, 'entry': e, 'metadata_snapshot': {field: tr.get(field) for field in DELETE_SNAPSHOT_FIELDS},
+                        'details': [
                             f"слияние: запись будет удалена; файл оставлен: {e.get('merged_into', '')}",
                             f"будут удалены: метки/хоткью {counts['cues']}, плейлисты {counts['playlists']}, "
                             f"крейты {counts['crates']}, анализ {counts['analysis']}",
