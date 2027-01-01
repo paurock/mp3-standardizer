@@ -1226,6 +1226,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
             notes.append(f'название (Title Case): «{title}» → «{normalized_title}»')
             title = normalized_title
 
+        fields_for_skip.update({'artist_clean': artist, 'title_clean': title})
         base_name = sanitize_name(f'{artist} - {title}.mp3')
         num_val = idx * 10 if number else None
 
