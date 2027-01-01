@@ -247,16 +247,16 @@ def cmd_run(args):
     backup_dir = args.backup_dir or mx.default_db_backup_dir()
     old_dupes_dir = args.old_dupes_dir or mx.default_old_dupes_dir()
     do_db = not args.no_db
-    if do_db and not args.preview and (mx.is_mixxx_running() is False or mx.is_mixxx_running() is None):
-        if not args.yes:
-            msg = (f'Будет обработано треков: {len(files)}.\n'
-                   f'После стандартизации база Mixxx будет обновлена:\n  {db_path}\n'
-                   f'Журнал: {log_path}\nБэкап базы: {backup_dir}\n\nПродолжить?')
-            if not _confirm(msg, False):
-                return EXIT_USAGE
-    if do_db and not args.preview and mx.is_mixxx_running() is not False:
+    mx_state = mx.is_mixxx_running() if (do_db and not args.preview) else None
+    if do_db and not args.preview and mx_state is not False:
         print('Mixxx запущен (или состояние не определено). Закройте Mixxx и повторите.', file=sys.stderr)
         return EXIT_ERROR
+    if do_db and not args.preview and mx_state is False and not args.yes:
+        msg = (f'Будет обработано треков: {len(files)}.\n'
+               f'После стандартизации база Mixxx будет обновлена:\n  {db_path}\n'
+               f'Журнал: {log_path}\nБэкап базы: {backup_dir}\n\nПродолжить?')
+        if not _confirm(msg, False):
+            return EXIT_USAGE
     try:
         payload = pipe.run_pipeline(
             files, do_db=do_db, number=args.number, online=not args.no_online,
