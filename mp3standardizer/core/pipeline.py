@@ -4,6 +4,7 @@
 Не зависит от Tkinter: используется и окном (mp3standardizer.ui.pipeline_app),
 и командной строкой (mp3standardizer.cli: mp3std run ...).
 """
+import ntpath
 import os
 import traceback
 
@@ -57,11 +58,14 @@ def collect_selected_mp3s(paths):
 
 def common_folder(paths):
     """Общая папка выбранных файлов (для имени резервной копии и отчёта)."""
-    dirs = [os.path.dirname(os.path.abspath(p)) for p in paths or []]
-    if not dirs:
+    values = [str(path) for path in paths or []]
+    if not values:
         return ''
+    is_windows = all(ntpath.splitdrive(path)[0] or '\\' in path for path in values)
+    pathmod = ntpath if is_windows else os.path
+    dirs = [pathmod.dirname(pathmod.abspath(path)) for path in values]
     try:
-        return os.path.commonpath(dirs)
+        return pathmod.commonpath(dirs)
     except ValueError:
         return dirs[0]
 
