@@ -301,6 +301,11 @@ def norm_key(s):
     return re.sub(r'\s+', ' ', s).strip()
 
 
+def _case_key(s):
+    """Сравнение регистра без удаления значимой пунктуации."""
+    return re.sub(r'\s+', ' ', clean_text(s)).lower()
+
+
 def is_all_caps(s):
     """True, если строка содержит буквы и все они в верхнем регистре."""
     letters = [ch for ch in clean_text(s) if ch.isalpha()]
@@ -556,9 +561,9 @@ class MetadataResolver:
                 continue
             # Для автоматической замены регистра принимаем только точное совпадение
             # исполнителя и названия после удаления регистра/пунктуации.
-            if norm_key(candidate_title) != norm_key(title):
+            if _case_key(candidate_title) != _case_key(title):
                 continue
-            if norm_key(candidate_artist) != norm_key(artist):
+            if _case_key(candidate_artist) != _case_key(artist):
                 continue
             length = recording.get('length')
             seconds = length / 1000.0 if isinstance(length, (int, float)) else None
@@ -662,7 +667,7 @@ def canonical_title(existing, candidate):
         return current
     if bool(re.search(r'[а-яё]', current.lower())) != bool(re.search(r'[а-яё]', canonical.lower())):
         return current
-    return canonical if norm_key(current) == norm_key(canonical) else current
+    return canonical if _case_key(current) == _case_key(canonical) else current
 
 
 # --------------------------------------------------------------------------- file analysis
@@ -1235,7 +1240,8 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                 notes.append(f'поиск написания в MusicBrainz не удался: {e}')
 
         base_name = sanitize_name(f'{artist} - {title}.mp3')
-        if already_standard(info, fields_for_skip, base_name, num_val):
+        if (title == clean_text(info['title']) and artist == clean_text(info['artist'])
+                and already_standard(info, fields_for_skip, base_name, num_val)):
             log(f'[OK] {bname} — уже по стандарту')
             records.append({'src': bname, 'dst': bname, 'status': 'skipped', 'notes': [],
                             'in_library': in_library, 'outside_library': outside_library})
