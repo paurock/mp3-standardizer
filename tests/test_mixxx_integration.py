@@ -185,5 +185,65 @@ class QuickIntegrationTests(unittest.TestCase):
             self.assertEqual(res2['deleted'], 0)
 
 
+    # -------------------------------------------------------------------- WAL: pending-записи игнорируются
+
+    def test_load_log_entries_ignores_pending_merges(self):
+        with tempfile.TemporaryDirectory() as d:
+            log_path = os.path.join(d, 'log.jsonl')
+            with open(log_path, 'w', encoding='utf-8') as f:
+                f.write(_json.dumps({'action': 'merged_away', 'old_path': mx.to_db_path('C:/Music/A.mp3'),
+                                     'merged_into': mx.to_db_path('C:/Music/B.mp3'), 'status': 'pending'}) + '\n')
+                f.write(_json.dumps({'action': 'merged_away', 'old_path': mx.to_db_path('C:/Music/C.mp3'),
+                                     'merged_into': mx.to_db_path('C:/Music/D.mp3'), 'status': 'merged'}) + '\n')
+            renames, merges = up.load_log_entries(log_path)
+            self.assertEqual(len(merges), 1)
+            self.assertEqual(merges[0]['old_path'], mx.to_db_path('C:/Music/C.mp3'))
+
+    def test_load_log_entries_ignores_pending_renames(self):
+        with tempfile.TemporaryDirectory() as d:
+            log_path = os.path.join(d, 'log.jsonl')
+            with open(log_path, 'w', encoding='utf-8') as f:
+                f.write(_json.dumps({'action': 'rename', 'old_path': mx.to_db_path('C:/Music/A.mp3'),
+                                     'new_path': mx.to_db_path('C:/Music/B.mp3'), 'status': 'pending'}) + '\n')
+                f.write(_json.dumps({'action': 'rename', 'old_path': mx.to_db_path('C:/Music/C.mp3'),
+                                     'new_path': mx.to_db_path('C:/Music/D.mp3'), 'status': 'updated'}) + '\n')
+            renames, merges = up.load_log_entries(log_path)
+            self.assertEqual(len(renames), 1)
+            self.assertEqual(renames[0]['old_path'], mx.to_db_path('C:/Music/C.mp3'))
+
+    def test_build_plan_ignores_pending_merge_entry(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, 'db.sqlite')
+            con = _make_minimal_db(db)
+            _insert_track(con, loc_id=15, lib_id=6, artist='F', title='PendingDup')
+            con.close()
+            log_path = os.path.join(d, 'log.jsonl')
+            with open(log_path, 'w', encoding='utf-8') as f:
+                f.write(_json.dumps({'action': 'merged_away', 'old_path': mx.to_db_path('C:/Music/PendingDup.mp3'),
+                                     'merged_into': mx.to_db_path('C:/Music/Original.mp3'),
+                                     'status': 'pending'}) + '\n')
+            plan = up.build_plan(db_path=db, log_path=log_path, scan_library=False)
+            # pending-запись не должна приводить к удалению или конфликту
+            self.assertEqual([i for i in plan['items'] if i['status'] in ('delete_merged', 'conflict_merge_has_user_data')], [])
+
+    # -------------------------------------------------------------------- is_mixxx_running: UNKNOWN
+
+    def test_is_mixxx_running_unknown_on_error(self):
+        from mp3standardizer.core import paths
+        with mock.patch.object(paths, 'subprocess') as fake_subprocess:
+            fake_subprocess.run.side_effect = OSError('tasklist not available')
+            with mock.patch.object(paths, 'PLATFORM', 'win32'):
+                self.assertIsNone(paths.is_mixxx_running())
+
+    def test_is_mixxx_running_true_and_false_states(self):
+        from mp3standardizer.core import paths
+        with mock.patch.object(paths, '_windows_mixxx_running', return_value=True):
+            with mock.patch.object(paths, 'PLATFORM', 'win32'):
+                self.assertIs(paths.is_mixxx_running(), True)
+        with mock.patch.object(paths, '_windows_mixxx_running', return_value=False):
+            with mock.patch.object(paths, 'PLATFORM', 'win32'):
+                self.assertIs(paths.is_mixxx_running(), False)
+
+
 if __name__ == '__main__':
     unittest.main()

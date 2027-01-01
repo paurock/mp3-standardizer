@@ -109,7 +109,7 @@ def load_log_entries(log_path):
             if e.get('status') in ('updated', 'check') and e.get('old_path') and e.get('new_path'):
                 renames.append(e)
         elif action == 'merged_away':
-            if e.get('old_path'):
+            if e.get('status') == 'merged' and e.get('old_path'):
                 merges.append(e)
     return renames, merges
 
