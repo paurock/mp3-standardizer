@@ -154,7 +154,8 @@ def default_old_dupes_dir():
 # --------------------------------------------------------------------------- запущен ли Mixxx
 
 def _is_mixxx_name(name):
-    low = os.path.basename(str(name or '')).strip().lower()
+    # Имя процесса может прийти в Windows-формате и при запуске на POSIX.
+    low = str(name or '').replace('\\', '/').rsplit('/', 1)[-1].strip().lower()
     return bool(low) and low.startswith('mixxx')
 
 

@@ -16,7 +16,10 @@ class PathHelpersTests(unittest.TestCase):
     def test_norm_key(self):
         self.assertEqual(mx.norm_key('C:\\Music\\ABBA\\X.mp3'), mx.norm_key('c:/music/abba/x.mp3'))
         self.assertEqual(mx.norm_key(''), '')
-        self.assertEqual(mx.norm_key('/Music/ABBA/X.mp3'), mx.norm_key('/Music/ABBA/X.mp3'))
+        self.assertEqual(mx.norm_key('/Music/ABBA/X.mp3'), '/Music/ABBA/X.mp3')
+        self.assertNotEqual(mx.norm_key('/Music/ABBA/X.mp3'), mx.norm_key('/music/abba/x.mp3'))
+        self.assertNotEqual(mx.norm_key('/Music\\Live/a.mp3'), mx.norm_key('/music/live/a.mp3'))
+        self.assertNotEqual(mx.norm_key(r'C:\Music\Straße.mp3'), mx.norm_key(r'C:\Music\STRASSE.mp3'))
 
     def test_to_db_path(self):
         self.assertIn('/', mx.to_db_path(os.path.join('C:\\', 'Music', 'x.mp3')))

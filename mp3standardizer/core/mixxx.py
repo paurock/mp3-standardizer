@@ -11,7 +11,9 @@
 """
 import hashlib
 import json
+import ntpath
 import os
+import posixpath
 import shutil
 import sqlite3
 import urllib.parse
@@ -27,11 +29,15 @@ from .paths import (  # noqa: F401  (реэкспорт)
 
 
 def norm_key(path):
-    """Ключ для сравнения путей на Windows: без учёта регистра, с прямыми слэшами."""
+    """Нормализовать путь для сравнения независимо от ОС, на которой запущен код."""
     if not path:
         return ''
-    p = os.path.normcase(os.path.normpath(str(path)))
-    return p.replace('\\', '/')
+    value = str(path)
+    drive, _ = ntpath.splitdrive(value)
+    is_windows = bool(drive) or value.startswith('\\\\')
+    if is_windows:
+        return ntpath.normcase(ntpath.normpath(value)).replace('\\', '/')
+    return posixpath.normpath(value)
 
 
 def to_db_path(path):
