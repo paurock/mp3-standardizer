@@ -143,6 +143,12 @@ class StandardizeHelpersTests(unittest.TestCase):
         self.assertFalse(sd.is_all_caps('The Beatles'))
         self.assertFalse(sd.is_all_caps('12345'))
 
+    def test_title_case_normalizes_all_caps_titles(self):
+        self.assertEqual(sd.title_case('DANCING QUEEN'), 'Dancing Queen')
+        self.assertEqual(sd.title_case('ПЕСНЯ О ЛЮБВИ'), 'Песня О Любви')
+        self.assertEqual(sd.title_case("DON'T STOP"), "Don't Stop")
+        self.assertEqual(sd.title_case('The Beatles'), 'The Beatles')
+
     def test_canonical_title_requires_same_text(self):
         self.assertEqual(sd.canonical_title('YESTERDAY', 'Yesterday'), 'Yesterday')
         self.assertEqual(sd.canonical_title('YESTERDAY', 'Something'), 'YESTERDAY')
