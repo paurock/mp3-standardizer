@@ -33,7 +33,7 @@ from . import mixxx as mx
 from .paths import backup_base_dir, file_added_ns
 from .settings import load_settings, save_settings  # noqa: F401  (реэкспорт для совместимости)
 
-USER_AGENT = 'Mozilla/5.0 (MP3Standardizer)'
+USER_AGENT = 'MP3Standardizer/1.0.0 (https://github.com/paurock/mp3-standardizer)'
 STUB_MD5S = {'dfb57101e4ec83f5cae72bc0f28d155f'}
 STUB_PNG_SIZES = {85873}
 GENRE_ALLOWED = ['Pop', 'Dance', 'Rock', 'Chanson', 'Folk', 'Hip-Hop/Rap', 'Soundtrack', 'Pop/Latin Music']
@@ -301,6 +301,17 @@ def norm_key(s):
     return re.sub(r'\s+', ' ', s).strip()
 
 
+def _case_key(s):
+    """Сравнение регистра без удаления значимой пунктуации."""
+    return re.sub(r'\s+', ' ', clean_text(s)).lower()
+
+
+def is_all_caps(s):
+    """True, если строка содержит буквы и все они в верхнем регистре."""
+    letters = [ch for ch in clean_text(s) if ch.isalpha()]
+    return bool(letters) and all(ch.isupper() for ch in letters)
+
+
 def title_keys(s):
     s = clean_text(s).lower().replace('ё', 'е')
     full = re.sub(r'[^\w\s]', ' ', s)
@@ -374,6 +385,8 @@ class MetadataResolver:
         self.timeout = timeout
         self.album_cache = {}
         self.cover_cache = {}
+        self.musicbrainz_cache = {}
+        self.last_musicbrainz_request = 0.0
         self.last_error = ''
 
     def _get_json(self, url):
@@ -510,6 +523,77 @@ class MetadataResolver:
                         'nb_tracks': r.get('trackCount') or 0, 'record_type': ''})
         return out
 
+    def _musicbrainz_names(self, artist, title, duration):
+        """Найти точное совпадение записи в MusicBrainz и вернуть её официальные credit/title."""
+        key = (_case_key(artist), _case_key(title), round(duration or 0))
+        if key in self.musicbrainz_cache:
+            return self.musicbrainz_cache[key]
+
+        # MusicBrainz ограничивает частоту запросов одним запросом в секунду на IP.
+        wait = 1.1 - (time.monotonic() - self.last_musicbrainz_request)
+        if wait > 0:
+            time.sleep(wait)
+
+        def phrase(value):
+            return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+        query = f'recording:{phrase(title)} AND artist:{phrase(artist)}'
+        url = 'https://musicbrainz.org/ws/2/recording/?' + urllib.parse.urlencode(
+            {'query': query, 'fmt': 'json', 'limit': 10})
+        try:
+            self.last_musicbrainz_request = time.monotonic()
+            data = self._get_json(url)
+        except Exception as exc:
+            self.last_error = str(exc)
+            self.musicbrainz_cache[key] = None
+            return None
+
+        matches = []
+        for recording in data.get('recordings') or []:
+            candidate_title = clean_text(recording.get('title') or '')
+            credits = recording.get('artist-credit') or []
+            candidate_artist = ''.join(
+                (credit.get('name') or (credit.get('artist') or {}).get('name') or '')
+                + (credit.get('joinphrase') or '')
+                for credit in credits if isinstance(credit, dict)
+            ).strip()
+            if not candidate_title or not candidate_artist:
+                continue
+            # Для автоматической замены регистра принимаем только точное совпадение
+            # исполнителя и названия без учёта регистра, но с сохранением пунктуации.
+            if _case_key(candidate_title) != _case_key(title):
+                continue
+            if _case_key(candidate_artist) != _case_key(artist):
+                continue
+            length = recording.get('length')
+            seconds = length / 1000.0 if isinstance(length, (int, float)) else None
+            if duration and seconds and abs(duration - seconds) > 8.0:
+                continue
+            matches.append({
+                'title': candidate_title,
+                'artist': candidate_artist,
+                'duration': seconds,
+                'score': recording.get('score') or 0,
+                'source': 'musicbrainz',
+            })
+
+        if not matches:
+            result = None
+        else:
+            best_score = max(item['score'] for item in matches)
+            best_matches = [item for item in matches if item['score'] == best_score]
+            spellings = {(item['artist'], item['title']) for item in best_matches}
+            # Несколько вариантов написания с одинаковым лучшим score — неоднозначность.
+            result = best_matches[0] if len(spellings) == 1 else None
+        self.musicbrainz_cache[key] = result
+        return result
+
+    def lookup_names(self, artist, title, duration):
+        """Возвращает написание исполнителя/композиции только при точном совпадении."""
+        if not artist or not title:
+            return None
+        return self._musicbrainz_names(artist, title, duration)
+
     def lookup(self, artist, title, duration, existing_album=''):
         cands = []
         cands.extend(self._deezer(artist, title, duration))
@@ -580,6 +664,17 @@ def canonical_artist(existing, candidate):
     if len(parts) > 1 and _artist_norm(parts[0]) == _artist_norm(cand):
         return ', '.join([cand] + parts[1:])
     return e
+
+
+def canonical_title(existing, candidate):
+    """Принимать написание из базы только для того же названия и той же письменности."""
+    current = clean_text(existing)
+    canonical = clean_text(candidate or '')
+    if not current or not canonical:
+        return current
+    if bool(re.search(r'[а-яё]', current.lower())) != bool(re.search(r'[а-яё]', canonical.lower())):
+        return current
+    return canonical if _case_key(current) == _case_key(canonical) else current
 
 
 # --------------------------------------------------------------------------- file analysis
@@ -1098,17 +1193,20 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         base_name = sanitize_name(f'{artist} - {title}.mp3')
         num_val = idx * 10 if number else None
 
-        if already_standard(info, fields_for_skip, base_name, num_val):
-            log(f'[OK] {bname} — уже по стандарту')
-            records.append({'src': bname, 'dst': bname, 'status': 'skipped', 'notes': [],
-                            'in_library': in_library, 'outside_library': outside_library})
-            continue
-
         album_junk = is_junk_album(album)
         album_comp = (not album_junk) and looks_like_compilation(album)
         cover_missing = info['apic'] is None
         cover_stub = apic_is_stub(info['apic'])
         need_online = online and (album_junk or album_comp or not year or not genre_raw or cover_missing or cover_stub)
+        need_name_lookup = online and (is_all_caps(artist) or is_all_caps(title))
+
+        # Не запускаем Deezer/iTunes для уже готового файла, если MusicBrainz не нужен.
+        if not need_name_lookup and already_standard(info, fields_for_skip, base_name, num_val):
+            log(f'[OK] {bname} — уже по стандарту')
+            records.append({'src': bname, 'dst': bname, 'status': 'skipped', 'notes': [],
+                            'in_library': in_library, 'outside_library': outside_library})
+            continue
+
         cand = None
         if need_online and resolver is not None:
             try:
@@ -1140,6 +1238,29 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                 if not new_year and c_year:
                     new_year = c_year
             cand_cover_url = cand.get('cover') or ''
+
+        if need_name_lookup and resolver is not None:
+            try:
+                names = resolver.lookup_names(artist, title, info['duration'])
+                if names:
+                    canonical_artist_name = canonical_artist(artist, names.get('artist'))
+                    canonical_track_title = canonical_title(title, names.get('title'))
+                    if canonical_artist_name != artist:
+                        notes.append(f'исполнитель по MusicBrainz: «{artist}» → «{canonical_artist_name}»')
+                        artist = canonical_artist_name
+                    if canonical_track_title != title:
+                        notes.append(f'название по MusicBrainz: «{title}» → «{canonical_track_title}»')
+                        title = canonical_track_title
+            except Exception as e:
+                notes.append(f'поиск написания в MusicBrainz не удался: {e}')
+
+        base_name = sanitize_name(f'{artist} - {title}.mp3')
+        if (title == clean_text(info['title']) and artist == clean_text(info['artist'])
+                and already_standard(info, fields_for_skip, base_name, num_val)):
+            log(f'[OK] {bname} — уже по стандарту')
+            records.append({'src': bname, 'dst': bname, 'status': 'skipped', 'notes': [],
+                            'in_library': in_library, 'outside_library': outside_library})
+            continue
 
         if not genre:
             genre = guess_genre(artist, new_album, title)
