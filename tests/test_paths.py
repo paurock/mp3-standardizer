@@ -43,7 +43,7 @@ class EnvOverrideTests(unittest.TestCase):
     def test_win32_defaults(self):
         env = {k: v for k, v in os.environ.items()
                if k not in ('MP3STANDARDIZER_DATA_DIR', 'MP3STANDARDIZER_LOG', 'MIXXX_DB_PATH',
-                            'MIXXX_BACKUP_DIR', 'MIXXX_OLD_DUPES_DIR')}
+                            'MIXXX_BACKUP_DIR', 'MIXXX_OLD_DUPES_DIR', 'LOCALAPPDATA')}
         with mock.patch.dict(os.environ, env, clear=True):
             with mock.patch.object(paths, 'PLATFORM', 'win32'):
                 with mock.patch.object(paths, '_home', return_value=r'C:\Users\DJ'):
