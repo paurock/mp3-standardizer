@@ -132,6 +132,47 @@ class StandardizeHelpersTests(unittest.TestCase):
     def test_make_syncsafe_roundtrip(self):
         self.assertEqual(sd.read_syncsafe(sd.make_syncsafe(123456)), 123456)
 
+    def test_all_caps_detection(self):
+        self.assertTrue(sd.is_all_caps('THE BEATLES'))
+        self.assertTrue(sd.is_all_caps('ПЕСНЯ'))
+        self.assertTrue(sd.is_all_caps('AC/DC'))
+        self.assertFalse(sd.is_all_caps('The Beatles'))
+        self.assertFalse(sd.is_all_caps('12345'))
+
+    def test_canonical_title_requires_same_text(self):
+        self.assertEqual(sd.canonical_title('YESTERDAY', 'Yesterday'), 'Yesterday')
+        self.assertEqual(sd.canonical_title('YESTERDAY', 'Something'), 'YESTERDAY')
+        self.assertEqual(sd.canonical_title('ПЕСНЯ', 'Song'), 'ПЕСНЯ')
+
+    def test_musicbrainz_returns_official_credit_and_title(self):
+        resolver = sd.MetadataResolver()
+        resolver._get_json = lambda url: {
+            'recordings': [{
+                'title': 'Yesterday',
+                'length': 180000,
+                'score': 100,
+                'artist-credit': [{'name': 'The Beatles', 'joinphrase': ''}],
+            }]
+        }
+        with unittest.mock.patch.object(sd.time, 'sleep'):
+            result = resolver.lookup_names('THE BEATLES', 'YESTERDAY', 180)
+        self.assertEqual(result['artist'], 'The Beatles')
+        self.assertEqual(result['title'], 'Yesterday')
+        self.assertEqual(result['source'], 'musicbrainz')
+
+    def test_musicbrainz_rejects_wrong_track_duration(self):
+        resolver = sd.MetadataResolver()
+        resolver._get_json = lambda url: {
+            'recordings': [{
+                'title': 'Yesterday',
+                'length': 240000,
+                'score': 100,
+                'artist-credit': [{'name': 'The Beatles', 'joinphrase': ''}],
+            }]
+        }
+        with unittest.mock.patch.object(sd.time, 'sleep'):
+            self.assertIsNone(resolver.lookup_names('THE BEATLES', 'YESTERDAY', 180))
+
 
 if __name__ == '__main__':
     unittest.main()
