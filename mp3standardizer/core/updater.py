@@ -769,6 +769,19 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
             if not cur:
                 result['warnings'].append(f"удаление: запись loc.id={it['loc_id']} уже отсутствует")
                 continue
+            # Revalidate: don't delete tracks that have user data added since preview.
+            # Check via lib_id if available (library row stores cues/playlists/crates/analysis).
+            has_user_data = False
+            if it.get('lib_id') is not None:
+                cues = con.execute("SELECT COUNT(*) FROM cues WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
+                playlists = con.execute("SELECT COUNT(*) FROM PlaylistTracks WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
+                crates = con.execute("SELECT COUNT(*) FROM crate_tracks WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
+                analysis = con.execute("SELECT COUNT(*) FROM track_analysis WHERE track_id=?", (it['lib_id'],)).fetchone()[0]
+                if cues or playlists or crates or analysis:
+                    has_user_data = True
+            if has_user_data:
+                result['warnings'].append(f"пропуск id={it['loc_id']}: запись содержит пользовательские данные (cue/hotcue, плейлист, крейт, анализ); удаление отменено")
+                continue
             info = mx.delete_track_rows(con, it['loc_id'])
             result['deleted'] += 1
             log(f"[УДАЛЕНО] loc.id={it['loc_id']} ({it.get('artist', '')} — {it.get('title', '')}); "
