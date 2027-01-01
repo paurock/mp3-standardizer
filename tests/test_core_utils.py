@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -154,7 +155,7 @@ class StandardizeHelpersTests(unittest.TestCase):
                 'artist-credit': [{'name': 'The Beatles', 'joinphrase': ''}],
             }]
         }
-        with unittest.mock.patch.object(sd.time, 'sleep'):
+        with mock.patch.object(sd.time, 'sleep'):
             result = resolver.lookup_names('THE BEATLES', 'YESTERDAY', 180)
         self.assertEqual(result['artist'], 'The Beatles')
         self.assertEqual(result['title'], 'Yesterday')
