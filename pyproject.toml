@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mp3-standardizer"
+version = "1.0.0"
+description = "DJ-библиотека: стандартизация имён и ID3-тегов MP3, безопасное обновление путей в базе Mixxx (ядро + CLI для любой ОС, UI для Windows)"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "paurock" }]
+keywords = ["mp3", "id3", "dj", "mixxx", "library", "cli"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio",
+]
+
+[project.scripts]
+mp3std = "mp3standardizer.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/paurock/mp3-standardizer"
+
+[tool.setuptools]
+py-modules = [
+    "standardize_names",
+    "mixxx_lib",
+    "mixxx_path_updater",
+    "mp3_pipeline",
+    "ui_theme",
+]
+
+[tool.setuptools.packages.find]
+include = ["mp3standardizer*"]

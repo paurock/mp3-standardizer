@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+
+# Личные данные и резервные копии
+settings.json
+rename_log.jsonl
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.db
+backup/
+MixxxDB_backup/
+MP3Standardizer_старые_файлы/
+слитые_файлы/
+
+# Отчёты и журналы запусков
+*.log
+отчёт.txt
+update_report_*.txt
+
+# ОС и редакторы
+Thumbs.db
+desktop.ini
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Тестовые и временные файлы
+/tmp/
+/test/
+/tests/tmp/
