@@ -188,7 +188,7 @@ def cmd_update_db(args):
         if changes == 0:
             if not args.json:
                 print('\nИзменений в базе не требуется — применять нечего.')
-        elif mx.is_mixxx_running():
+        elif mx.is_mixxx_running() is not False:
             print('Mixxx запущен. Закройте Mixxx и повторите.', file=sys.stderr)
             return EXIT_ERROR
         elif not _confirm(f'Применить изменения к базе Mixxx ({changes})?', args.yes):
@@ -247,15 +247,15 @@ def cmd_run(args):
     backup_dir = args.backup_dir or mx.default_db_backup_dir()
     old_dupes_dir = args.old_dupes_dir or mx.default_old_dupes_dir()
     do_db = not args.no_db
-    if do_db and not args.preview and not mx.is_mixxx_running():
+    if do_db and not args.preview and mx.is_mixxx_running() is False:
         if not args.yes:
             msg = (f'Будет обработано треков: {len(files)}.\n'
                    f'После стандартизации база Mixxx будет обновлена:\n  {db_path}\n'
                    f'Журнал: {log_path}\nБэкап базы: {backup_dir}\n\nПродолжить?')
             if not _confirm(msg, False):
                 return EXIT_USAGE
-    if do_db and not args.preview and mx.is_mixxx_running():
-        print('Mixxx запущен. Закройте Mixxx и повторите.', file=sys.stderr)
+    if do_db and not args.preview and mx.is_mixxx_running() is not False:
+        print('Mixxx запущен (или состояние не определено). Закройте Mixxx и повторите.', file=sys.stderr)
         return EXIT_ERROR
     try:
         payload = pipe.run_pipeline(
@@ -300,7 +300,7 @@ def _doctor_info():
         'mixxx_db_exists': os.path.isfile(db),
         'db_backup_dir': mx.default_db_backup_dir(),
         'old_dupes_dir': mx.default_old_dupes_dir(),
-        'mixxx_running': mx.is_mixxx_running(),
+        'mixxx_running': mx.is_mixxx_running() is True,
         'tkinter': tkinter_ok,
     }
 

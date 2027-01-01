@@ -111,8 +111,8 @@ def run_pipeline(files, folder=None, *, do_db=False, number=False, online=True, 
         log('=== ОБНОВЛЕНИЕ БАЗЫ MIXXX ===')
         stage('Обновление базы Mixxx…', 'busy')
         try:
-            if mx.is_mixxx_running():
-                raise RuntimeError('Mixxx запущен. Закройте Mixxx и повторите обновление базы.')
+            if mx.is_mixxx_running() is not False:
+                raise RuntimeError('Mixxx запущен (или состояние не определено). Закройте Mixxx и повторите обновление базы.')
             db_file = db_path or mx.default_mixxx_db()
             log_file = log_path or mx.default_rename_log()
             log(f'База: {db_file}')

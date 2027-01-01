@@ -251,8 +251,8 @@ def run_gui():
         plan = state.get('plan')
         if not plan:
             return
-        if mx.is_mixxx_running():
-            messagebox.showerror('Обновить пути в Mixxx', 'Mixxx запущен. Закройте Mixxx и повторите.')
+        if mx.is_mixxx_running() is not False:
+            messagebox.showerror('Обновить пути в Mixxx', 'Mixxx запущен или состояние не определено. Закройте Mixxx и повторите.')
             return
         c = plan_counts(plan)
         ts = time.strftime('%Y%m%d_%H%M%S')

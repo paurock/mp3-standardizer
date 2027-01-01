@@ -957,7 +957,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
     if mixxx.error:
         raise SystemExit(f'Не удалось открыть базу Mixxx: {mixxx.error}')
     library_roots = mixxx.roots()
-    if (not preview) and mx.is_mixxx_running():
+    if (not preview) and mx.is_mixxx_running() is not False:
         mixxx.close()
         raise SystemExit('Mixxx запущен. Закройте Mixxx и повторите стандартизацию.')
 

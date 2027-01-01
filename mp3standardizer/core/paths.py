@@ -209,7 +209,11 @@ def _ps_mixxx_running():
 
 
 def is_mixxx_running():
-    """True, если процесс Mixxx сейчас запущен (Windows, Linux, macOS)."""
+    """True, если процесс Mixxx сейчас запущен (Windows, Linux, macOS).
+    Возвращает:
+        True  – точно запущен,
+        False – точно остановлен,
+        None  – состояние неизвестно (ошибка проверки)."""
     try:
         if PLATFORM == 'win32':
             return _windows_mixxx_running()
@@ -219,7 +223,7 @@ def is_mixxx_running():
                 return res
         return _ps_mixxx_running()
     except Exception:
-        return False
+        return None
 
 
 # --------------------------------------------------------------------------- время добавления файла
