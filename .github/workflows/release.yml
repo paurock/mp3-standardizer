@@ -132,8 +132,7 @@ jobs:
           if ($files.Count -ne 6) { throw "Expected 6 executables, got $($files.Count)" }
           foreach ($file in $files) {
             $info = $file.VersionInfo
-            $fileVersion = $info.FileVersion -replace '\.0$', ''
-            if ($info.ProductVersion -ne $version -or $fileVersion -ne $version) {
+            if ($info.ProductVersion -ne $version -or $info.FileVersion -notin $version, "$version.0") {
               throw "$($file.Name) version mismatch: Product=$($info.ProductVersion), File=$($info.FileVersion), package=$version"
             }
           }
