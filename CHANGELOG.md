@@ -17,6 +17,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 ### Fixed
 
 - A track stayed missing if the log knew its new name but the file had been replaced or renamed again since then.
+- If the same track was in two folders, the database update could move the record of one copy to the other one, although both files were in place, and combine the two records.
 - On Windows and macOS a track stayed missing in Mixxx if only the letter case of its file name had changed.
 
 ## [1.3.0] - 2027-01-02

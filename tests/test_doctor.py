@@ -167,6 +167,25 @@ class AuditTests(test_heal.LibraryCase):
             os.rename(os.path.join(self.music, name), os.path.join(self.music, 'Song One ' + name))
         self.assertEqual(self.counts()['missing'], 1)
 
+    def test_copies_in_two_folders_keep_their_records(self):
+        """The file was standardized elsewhere, and its copies are in two library folders."""
+        source, other = os.path.join(self.dir, 'source'), os.path.join(self.root, 'Set')
+        os.makedirs(source)
+        os.makedirs(other)
+        make_mp3(os.path.join(source, 'Raw - Name.mp3'), 'Raw', 'name', 91)
+        self.standardize(source)
+        for folder in (self.music, other):
+            shutil.copy(os.path.join(source, 'Raw - Name.mp3'), folder)
+        for number, folder in ((21, self.music), (22, other)):
+            self.sql('INSERT INTO track_locations (id, location, filename, directory, filesize, fs_deleted, '
+                     'needs_verification) VALUES (?, ?, ?, ?, ?, 0, 0)', number, mx.to_db_path(folder) + '/Raw - Name.mp3',
+                     'Raw - Name.mp3', mx.to_db_path(folder), os.path.getsize(os.path.join(folder, 'Raw - Name.mp3')))
+            self.sql("INSERT INTO library (id, location, artist, title) VALUES (?, ?, 'Raw', 'Name')", number, number)
+        shutil.rmtree(source)
+        for _ in range(2):
+            self.heal()
+            self.assertEqual((self.paths()[21], self.paths()[22]), ('90s/Raw - Name.mp3', 'Set/Raw - Name.mp3'))
+
     def test_two_files_that_differ_only_in_letter_case(self):
         make_mp3(os.path.join(self.music, 'ONE.mp3'), 'Other', 'Other', 55)
         if len(os.listdir(self.music)) == 3:

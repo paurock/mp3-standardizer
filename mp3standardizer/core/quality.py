@@ -247,9 +247,9 @@ _PAGE = '''<!DOCTYPE html>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#fff;color:#101c3d;font:16px/1.45 "Segoe UI",system-ui,sans-serif}
-header{background:#0b1638;color:#fff;padding:28px max(20px,calc(50vw - 560px)) 24px}
+header{background:#050a1f;color:#fff;padding:28px max(20px,calc(50vw - 560px)) 24px}
 h1{margin:0 0 6px;font-size:30px;line-height:1.2}
-header p{margin:0;color:#c5cfee}
+header p{margin:0;color:#bcc8ee}
 form{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;gap:12px 18px;align-items:end;background:#eef1fa;padding:14px max(20px,calc(50vw - 560px));border-bottom:1px solid #c9d1ea}
 label{font-size:14px;color:#3b486f}
 label span{display:block;margin-bottom:3px}
