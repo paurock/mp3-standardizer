@@ -480,6 +480,98 @@ class MoreCuesTests(LibraryCase):
         self.assertEqual(self.sql('SELECT COUNT(*) FROM cues WHERE track_id=2 AND type=1'), [(2,)])
 
 
+class LaggingDatabaseTests(LibraryCase):
+    """A name conflict with a file that an earlier run renamed, before the database was updated."""
+
+    def conflict(self, prepare=lambda: None):
+        # the new file has one cue, the renamed one has two
+        self.sql('INSERT INTO cues (track_id, type, hotcue, position) VALUES (2, 1, 0, 100)')
+        two = os.path.join(self.music, 'two.mp3')
+        os.rename(two, os.path.join(self.dir, 'two.mp3'))
+        self.standardize()
+        make_mp3(two, 'Artist', 'song one', 2)
+        prepare()
+        asked = []
+
+        def resolver(context):
+            asked.append(context)
+            return {'action': 'skip'}
+        self.standardize(prefer_cued=True, conflict_resolver=resolver, skip_processed=True)
+        return len(asked)
+
+    def assert_winner_is_one(self):
+        self.assertEqual(audio_md5(os.path.join(self.music, 'Artist - Song One.mp3')), self.one)
+        self.heal()
+        self.assertEqual(self.paths()[1], '90s/Artist - Song One.mp3')
+        self.assertNotIn(2, self.paths())
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM cues WHERE track_id=1 AND type=1'), [(2,)])
+
+    def setUp(self):
+        super().setUp()
+        self.one = audio_md5(os.path.join(self.music, 'one.mp3'))
+
+    def test_cues_are_found_under_the_earlier_path(self):
+        self.assertEqual(self.conflict(), 0)
+        self.assert_winner_is_one()
+
+    def test_record_added_by_a_rescan_does_not_hide_the_cues(self):
+        def rescan():
+            folder, name = mx.to_db_path(self.music), 'Artist - Song One.mp3'
+            self.sql('UPDATE track_locations SET fs_deleted=1 WHERE id=1')
+            self.sql('INSERT INTO track_locations (id, location, filename, directory, filesize, fs_deleted, '
+                     'needs_verification) VALUES (9, ?, ?, ?, ?, 0, 0)', f'{folder}/{name}', name, folder,
+                     os.path.getsize(os.path.join(self.music, name)))
+            self.sql("INSERT INTO library (id, location, artist, title) VALUES (9, 9, 'x', 'y')")
+        self.assertEqual(self.conflict(rescan), 0)
+        self.assert_winner_is_one()
+
+    def test_unknown_cues_are_not_taken_for_none(self):
+        """The file was moved by hand and there is no log: the program must ask."""
+        self.sql('INSERT INTO cues (track_id, type, hotcue, position) VALUES (2, 1, 0, 100)')
+        os.makedirs(os.path.join(self.root, 'new'))
+        target = os.path.join(self.root, 'new', 'Artist - Song One.mp3')
+        os.rename(os.path.join(self.music, 'one.mp3'), target)
+        self.sql("UPDATE track_locations SET location=replace(location, 'one.mp3', 'Artist - Song One.mp3') WHERE id=1")
+        make_mp3(os.path.join(self.root, 'new', 'x.mp3'), 'Artist', 'song one', 2)
+        self.sql('UPDATE track_locations SET location=? WHERE id=2',
+                 mx.to_db_path(os.path.join(self.root, 'new', 'x.mp3')))
+        asked = []
+        self.standardize(os.path.join(self.root, 'new'), prefer_cued=True,
+                         conflict_resolver=lambda c: asked.append(c) or {'action': 'skip'})
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(audio_md5(target), self.one)
+
+
+class OlderVersionMergeTests(LibraryCase):
+    """Merges in the log of versions before 1.2.0 do not say that the user confirmed them."""
+
+    def merge(self, winner):
+        make_mp3(os.path.join(self.music, 'two.mp3'), 'Artist', 'song one', 2)
+        self.sql('INSERT INTO cues (track_id, type, hotcue, position) VALUES (2, 1, 0, 100)')
+        order = ['one.mp3', 'two.mp3']
+        side = {0: 'existing', 1: 'current'}[order.index(winner)]
+        self.standardize(conflict_resolver=lambda _c: {'action': 'merge', 'winner': side})
+        with open(self.log, encoding='utf-8') as f:
+            lines = [json.loads(line) for line in f]
+        with open(self.log, 'w', encoding='utf-8') as f:
+            for line in lines:
+                for key in ('confirmed', 'cue_preference', 'loser_cues'):
+                    line.pop(key, None)
+                f.write(json.dumps(line) + '\n')
+
+    def test_record_with_fewer_cues_is_removed(self):
+        self.merge('one.mp3')
+        self.heal()
+        self.assertEqual(sorted(self.paths()), [1, 3])
+        self.assert_healthy()
+
+    def test_record_with_more_cues_is_left_to_the_user(self):
+        self.merge('two.mp3')
+        self.assertGreaterEqual(heal.counts(heal.diagnose(self.db, self.log))['database']['conflicts'], 1)
+        self.heal()
+        self.assertIn(1, self.paths())
+
+
 class CommandTests(LibraryCase):
     def command(self, *args):
         out = io.StringIO()

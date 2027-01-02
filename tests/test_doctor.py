@@ -17,7 +17,7 @@ from mp3standardizer.core import fsutil as fs  # noqa: E402
 from mp3standardizer.core import heal, instance, paths, product  # noqa: E402
 from mp3standardizer.core import mixxx as mx  # noqa: E402
 from tests import test_heal  # noqa: E402
-from tests.helpers import make_mp3  # noqa: E402
+from tests.helpers import free_windows_in_this_thread, make_mp3  # noqa: E402
 
 
 class AuditTests(test_heal.LibraryCase):
@@ -170,14 +170,13 @@ class ProgramTests(test_heal.LibraryCase):
             self.assertFalse(instance.old_version_running())
 
     def test_window(self):
+        free_windows_in_this_thread(self)
         try:
             import tkinter as tk
             tk.Tk().destroy()
         except Exception as ex:
             self.skipTest(f'no display: {ex}')
-        import gc
         from mp3standardizer.ui import doctor_app
-        self.addCleanup(gc.collect)
         self.addCleanup(product.activate, product.STANDARDIZER)
         self.standardize()
         real, seen = tk.Tk, []

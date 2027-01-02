@@ -125,7 +125,7 @@ The command line keeps both files, or skips the file with `--on-conflict skip`.
 **Keeping the file with more cues automatically.** With the option on, the file with more cues is kept, the other one is deleted, and no window opens. Details:
 
 - only cues you set count: hotcues, saved loops and jumps. Mixxx adds the main cue, intro and outro to analyzed tracks by itself, so those are ignored;
-- with the same number of cues (or none) the usual window opens;
+- with the same number of cues (or none) the usual window opens. It also opens if the cues of a file are not known, for example after it was moved by hand;
 - the cues of the deleted file are dropped. Its playlists, crates and play count go to the kept track, and so do the rating, color and comment if the kept one has none;
 - the window also opens if both files have a different rating, color, comment or locked beatgrid;
 - if you add cues to the record of the deleted file before the database is updated, the record stays and is reported as a conflict.
@@ -140,6 +140,8 @@ Every step is written to a journal before it is made. If the program is closed, 
 - **command line:** `mp3std resume` or `mp3rename resume` (`--list` shows the interrupted runs, `--discard` forgets them).
 
 **Stop after the current file** stops a run safely; closing the window does the same. Free space is checked before each file. A locked or damaged file does not stop the run: it stays in the queue and is tried again when the run is continued. Files that are already done are not processed again.
+
+**A run started by a version before 1.2.0** has no **Continue** button, because those versions did not save the state of the run. Choose the same folder and options again: files that are done are skipped by the log, and the database gets the changes of both runs.
 
 ### One window
 

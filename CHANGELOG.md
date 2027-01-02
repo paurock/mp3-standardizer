@@ -25,7 +25,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 - **No more backups.** Files are replaced in one step through a temporary file next to them, and nothing is copied to `backup`, including files deleted by a merge: that deletion is permanent and needs a confirmation. Reports are in `reports`. The existing `backup` folder is not touched and can be deleted.
 - **The Mixxx database update catches up with the whole log** in one transaction that is rolled back on any error, and can be repeated. The database is copied only if `MIXXX_BACKUP_DIR` or `--backup-dir` is set.
 - Duplicates added by a Mixxx rescan are merged into the original record, which keeps its ID, cues, playlists, rating and history.
-- Logs (`rename_log.jsonl`) of older versions are read without conversion.
+- Logs (`rename_log.jsonl`) of older versions are read without conversion. A run that an older version did not finish is taken over: choose the same folder, finished files are skipped and the database catches up.
 - Free space is checked before the run and before each file; the online lookup has short timeouts and pauses when there is no connection.
 - **On a conflict the option keeps the file with more cues** (before: only if the other one had none). Only cues set by the user count: Mixxx adds the main cue, intro and outro by itself, and because of them the option almost never worked. Playlists, crates and the play count of the deleted file go to the kept track. With equal numbers, or a different rating, color or comment on both sides, the program asks.
 - One locked or damaged file no longer stops the whole run.
@@ -34,6 +34,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- Cues of a file renamed by an earlier run were not found on a name conflict until the database was updated, so the file looked as if it had none.
 - A file renamed right before a crash was missing from the log, so its path could not be updated in Mixxx.
 - A log line cut off by a crash damaged the next one.
 - A full disk (`WinError 112`) stopped the program with an error and lost the progress.

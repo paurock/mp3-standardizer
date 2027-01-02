@@ -26,5 +26,9 @@ class NullLibrary:
     def get_track_full(self, path=None, loc_id=None):
         return None
 
+    def has_missing_track(self, _name):
+        """Whether a track with this file name is in the library but not at its path."""
+        return False
+
     def close(self):
         pass

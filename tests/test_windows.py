@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """Smoke tests of the windows. Skipped without Tkinter or a display."""
-import gc
 import os
 import shutil
 import sqlite3
@@ -25,7 +24,7 @@ from mp3standardizer.core import mixxx as mx  # noqa: E402
 from mp3standardizer.core import standardize as sd  # noqa: E402
 from mp3standardizer.core.session import unfinished_sessions  # noqa: E402
 from mp3standardizer.ui import heal_dialog, pipeline_app, standardizer_app, window_state  # noqa: E402
-from tests.helpers import make_library, make_mp3  # noqa: E402
+from tests.helpers import free_windows_in_this_thread, make_library, make_mp3  # noqa: E402
 
 
 SHOWN = 'normal'
@@ -34,7 +33,7 @@ VISIBLE = ('normal', 'zoomed') if sys.platform == 'darwin' else ('normal',)
 
 class WindowTests(unittest.TestCase):
     def setUp(self):
-        self.addCleanup(gc.collect)  # free Tk objects in this thread, not in a worker of another test
+        free_windows_in_this_thread(self)
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.addCleanup(i18n.set_language, 'en')
