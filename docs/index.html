@@ -15,7 +15,7 @@
 <meta name="keywords" content="free DJ software, useful programs for DJs, DJ tools, Mixxx, MP3 renamer, bulk rename MP3, MP3 tag cleaner, ID3 tag editor, DJ library organizer, Mixxx library repair, keep cue points, бесплатные программы для диджеев, полезные программы для диджея, софт для диджеев, программа для DJ, переименовать MP3, массовое переименование MP3, редактор тегов MP3, порядок в музыкальной библиотеке, библиотека Mixxx, метки Mixxx">
 <meta name="google-site-verification" content="GjBomWRr71x5_Dn3CGyU9t_zVGJZ0eOQfofswXT7vsI">
 <meta name="yandex-verification" content="f85046dd11a0898f">
-<meta name="theme-color" content="#0b1437">
+<meta name="theme-color" content="#070f33">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1437'/%3E%3Cpath d='M7 13v6M12 9v14M20 7v18M25 12v8' stroke='%23fff' stroke-width='2.6' stroke-linecap='round'/%3E%3Cpath d='M16 5v22' stroke='%23e0266b' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preload" href="fonts/unbounded-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -23,13 +23,15 @@
 @font-face{font-family:Unbounded;src:url(fonts/unbounded-cyrillic-wght-normal.woff2) format("woff2");font-weight:200 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+2116}
 @font-face{font-family:"Golos Text";src:url(fonts/golos-text-latin-wght-normal.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0000-00FF,U+2013-2014,U+2018-201E,U+2026}
 @font-face{font-family:"Golos Text";src:url(fonts/golos-text-cyrillic-wght-normal.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+2116}
-:root{--night:#0b1437;--deep:#070d26;--dusk:#22326f;--star:#c8d2f4;--ink:#131b3d;--quiet:#56608a;--line:#dde2f1;--berry:#cf1b5c;--berry-down:#ab1149}
+:root{--night:#070f33;--deep:#040920;--dusk:#14205a;--star:#c8d2f4;--ink:#0b1130;--quiet:#56608a;--line:#dde2f1;--berry:#d1135a;--berry-down:#a90c47}
 *{box-sizing:border-box;margin:0}
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
 body{font:400 1.0625rem/1.55 "Golos Text",system-ui,sans-serif;color:var(--ink);background:#fff}
 .in{width:min(1120px,100% - 48px);margin-inline:auto}
 h1,h2,h3{font-family:Unbounded,"Golos Text",sans-serif;text-wrap:balance}
-a{color:inherit}
+a{color:inherit;text-decoration-color:var(--berry);text-underline-offset:.18em}
+a:not(.main-button,.brand):hover{color:var(--berry)}
+.sky a:not(.main-button,.brand):hover,.talk a:hover{color:#ff7aa8}
 :focus-visible{outline:3px solid #ff7aa8;outline-offset:3px;border-radius:4px}
 button{font:inherit;color:inherit;cursor:pointer}
 .main-button{display:inline-block;border:0;border-radius:10px;background:var(--berry);color:#fff;font-weight:600;padding:14px 26px;text-decoration:none;text-align:center}
@@ -46,7 +48,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .pick button[aria-pressed=true]{font-weight:600}
 .top .pick{border-color:#5668ad}
 .top .pick button{color:var(--star)}
-.top .pick button[aria-pressed=true]{background:#fff;color:var(--night)}
+.top .pick button[aria-pressed=true]{background:var(--berry);color:#fff}
 .hero{padding:clamp(48px,8vw,104px) 0 clamp(20px,3vw,40px)}
 h1{font-weight:500;font-size:clamp(2rem,5.3vw,4rem);line-height:1.14;letter-spacing:-.015em;max-width:17ch}
 .lead{max-width:56ch;margin:24px 0 32px;font-size:1.1875rem;color:var(--star)}
@@ -64,7 +66,7 @@ h1{font-weight:500;font-size:clamp(2rem,5.3vw,4rem);line-height:1.14;letter-spac
 h2{font-weight:500;font-size:clamp(1.5rem,3vw,2.125rem);line-height:1.25}
 .get .pick{border-color:var(--ink)}
 .get .pick button{padding:10px 18px}
-.get .pick button[aria-pressed=true]{background:var(--ink);color:#fff}
+.get .pick button[aria-pressed=true]{background:var(--berry);color:#fff}
 .program{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:12px 48px;align-items:center;padding:30px 0;border-top:1px solid var(--line)}
 .program h3{font-weight:500;font-size:1.3125rem;margin-bottom:8px}
 .program p{max-width:62ch}
@@ -75,8 +77,8 @@ h2{font-weight:500;font-size:clamp(1.5rem,3vw,2.125rem);line-height:1.25}
 .program small{display:block;text-align:center;margin-top:8px;font-size:.9375rem;color:var(--quiet)}
 .command{display:flex;align-items:stretch;background:var(--night);color:#fff;border-radius:10px;margin:14px 0;overflow:hidden}
 .command code{flex:1;padding:16px 18px;font:400 .9375rem/1.5 ui-monospace,Consolas,Menlo,monospace;overflow-x:auto;white-space:pre}
-.command button{border:0;background:var(--dusk);color:#fff;padding:0 20px}
-.command button:hover{background:#30438a}
+.command button{border:0;background:var(--berry);color:#fff;padding:0 20px}
+.command button:hover{background:var(--berry-down)}
 .unix{border-top:1px solid var(--line);padding:30px 0}
 .unix p{max-width:70ch}
 .unix p+.command{margin-top:12px}.unix .command+p{margin-top:26px}
@@ -107,12 +109,12 @@ h2{font-weight:500;font-size:clamp(1.5rem,3vw,2.125rem);line-height:1.25}
 .talk .cols p{color:var(--star);margin-top:16px;max-width:40ch}
 form{display:grid;gap:18px}
 label{display:grid;gap:7px}
-input,textarea{font:inherit;color:#fff;background:#14204f;border:1px solid #5668ad;border-radius:8px;padding:12px 14px;width:100%}
+input,textarea{font:inherit;color:#fff;background:#0c1438;border:1px solid #5668ad;border-radius:8px;padding:12px 14px;width:100%}
 textarea{min-height:140px;resize:vertical}
 form .main-button{justify-self:start}
 form [role=status]{min-height:1.55em}
 .trap{position:absolute;left:-9999px}
-footer{margin-top:64px;padding-top:24px;border-top:1px solid #2c3c7c;color:var(--star);display:flex;flex-wrap:wrap;gap:10px 28px}
+footer{margin-top:64px;padding-top:24px;border-top:1px solid #1e2a5e;color:var(--star);display:flex;flex-wrap:wrap;gap:10px 28px}
 @media(max-width:720px){
  .in{width:calc(100% - 36px)}
  .top{gap:12px}.top nav{gap:12px}.top .wide{display:none}.brand{font-size:.875rem}
