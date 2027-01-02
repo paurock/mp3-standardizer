@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Тесты кроссплатформенных путей и системных проверок (mp3standardizer.core.paths)."""
+"""Tests of cross-platform paths and system checks (mp3standardizer.core.paths)."""
 import os
 import sys
 import tempfile
@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ['MP3STANDARDIZER_LANG'] = 'en'  # expected texts are in English
 
 from mp3standardizer.core import paths  # noqa: E402
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Короткие интеграционные тесты: проверка ключевых фич без полной схемы Mixxx."""
+"""Short integration tests of key features without the full Mixxx schema."""
 import os
 import sqlite3
 import sys
@@ -8,6 +8,7 @@ import unittest
 import json as _json
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ['MP3STANDARDIZER_LANG'] = 'en'  # expected texts are in English
 
 from mp3standardizer.core import mixxx as mx
 from mp3standardizer.core import updater as up
@@ -17,7 +18,7 @@ from unittest import mock
 
 
 def _make_minimal_db(path):
-    """Минимальная БД: track_locations + library с полной схемой для load_db_tracks."""
+    """Minimal database: track_locations + library with the full schema for load_db_tracks."""
     con = sqlite3.connect(path)
     con.executescript('''
         CREATE TABLE track_locations (
@@ -94,7 +95,7 @@ def _insert_track(con, loc_id, lib_id=None, artist='A', title='T', comment=None,
 
 class QuickIntegrationTests(unittest.TestCase):
 
-    # -------------------------------------------------------------------- чистый дубль → delete_merged
+    # -------------------------------------------------------------------- clean duplicate → delete_merged
 
     def test_plain_merged_duplicate(self):
         with tempfile.TemporaryDirectory() as d:
@@ -113,7 +114,7 @@ class QuickIntegrationTests(unittest.TestCase):
             del_items = [i for i in plan['items'] if i['status'] == 'delete_merged']
             self.assertEqual(len(del_items), 1, f"Expected 1 delete_merged, got {[i['status'] for i in plan['items']]}")
 
-    # -------------------------------------------------------------------- дубль с cues → conflict_merge_has_user_data
+    # -------------------------------------------------------------------- duplicate with cues → conflict_merge_has_user_data
 
     def test_merged_with_cues_conflict(self):
         with tempfile.TemporaryDirectory() as d:
@@ -129,7 +130,7 @@ class QuickIntegrationTests(unittest.TestCase):
             has_user = [i for i in plan['items'] if i['status'] == 'conflict_merge_has_user_data']
             self.assertEqual(len(has_user), 1, f"Expected 1 conflict_merge_has_user_data, got {[i['status'] for i in plan['items']]}")
 
-    # -------------------------------------------------------------------- дубль с playlists → conflict_merge_has_user_data
+    # -------------------------------------------------------------------- duplicate with playlists → conflict_merge_has_user_data
 
     def test_merged_with_playlists_conflict(self):
         with tempfile.TemporaryDirectory() as d:
@@ -145,13 +146,13 @@ class QuickIntegrationTests(unittest.TestCase):
             has_user = [i for i in plan['items'] if i['status'] == 'conflict_merge_has_user_data']
             self.assertEqual(len(has_user), 1)
 
-    # -------------------------------------------------------------------- конфликт в отчёте
+    # -------------------------------------------------------------------- conflict in the report
 
     def test_conflict_in_report(self):
         with tempfile.TemporaryDirectory() as d:
             db = os.path.join(d, 'db.sqlite')
             con = _make_minimal_db(db)
-            _insert_track(con, loc_id=13, lib_id=4, artist='D', title='Data', comment='важный комментарий')
+            _insert_track(con, loc_id=13, lib_id=4, artist='D', title='Data', comment='important note')
             con.close()
             log_path = os.path.join(d, 'log.jsonl')
             with open(log_path, 'w', encoding='utf-8') as f:
@@ -161,10 +162,10 @@ class QuickIntegrationTests(unittest.TestCase):
             conflicts = [i for i in plan['items'] if i['status'] == 'conflict_merge_has_user_data']
             self.assertEqual(len(conflicts), 1)
             joined = ' '.join(conflicts[0]['details'])
-            self.assertIn('пользовательские данные', joined)
-            self.assertIn('комментарий', joined)
+            self.assertIn('user data', joined)
+            self.assertIn('comment', joined)
 
-    # -------------------------------------------------------------------- повторное применение плана (идемпотентность)
+    # -------------------------------------------------------------------- applying a plan twice (idempotency)
 
     def test_apply_plan_idempotent(self):
         with tempfile.TemporaryDirectory() as d:
@@ -187,7 +188,7 @@ class QuickIntegrationTests(unittest.TestCase):
             self.assertEqual(res2['deleted'], 0)
 
 
-    # -------------------------------------------------------------------- защита от устаревшего плана удаления
+    # -------------------------------------------------------------------- protection against a stale deletion plan
 
     def test_apply_plan_revalidates_user_data_added_after_preview(self):
         mutations = (
@@ -230,13 +231,13 @@ class QuickIntegrationTests(unittest.TestCase):
                     result = up.apply_plan(plan, backup_dir=os.path.join(d, 'backup'), log=lambda _m: None)
 
                 self.assertEqual(result['deleted'], 0)
-                self.assertTrue(any('удаление отменено' in warning for warning in result['warnings']))
+                self.assertTrue(any('deletion cancelled' in warning for warning in result['warnings']))
                 con = sqlite3.connect(db)
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM track_locations WHERE id=20").fetchone()[0], 1)
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM library WHERE id=7").fetchone()[0], 1)
                 con.close()
 
-    # -------------------------------------------------------------------- WAL: pending-записи игнорируются
+    # -------------------------------------------------------------------- WAL: pending entries are ignored
 
     def test_load_log_entries_ignores_pending_merges(self):
         with tempfile.TemporaryDirectory() as d:
@@ -274,7 +275,7 @@ class QuickIntegrationTests(unittest.TestCase):
                                      'merged_into': mx.to_db_path('C:/Music/Original.mp3'),
                                      'status': 'pending'}) + '\n')
             plan = up.build_plan(db_path=db, log_path=log_path, scan_library=False)
-            # pending-запись не должна приводить к удалению или конфликту
+            # a pending entry must not cause a deletion or a conflict
             self.assertEqual([i for i in plan['items'] if i['status'] in ('delete_merged', 'conflict_merge_has_user_data')], [])
 
     # -------------------------------------------------------------------- is_mixxx_running: UNKNOWN

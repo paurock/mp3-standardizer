@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Совместимый модуль: код переехал в mp3standardizer.ui.theme.
+"""Compatibility module: the code moved to mp3standardizer.ui.theme.
 
-Новый код должен импортировать:
+New code should import:
   from mp3standardizer.ui import theme
 """
 from mp3standardizer.ui.theme import *  # noqa: F401,F403

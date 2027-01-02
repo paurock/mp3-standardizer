@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Entry point for updater executable (console, отдельная утилита для серверов/агентов)
+# Entry point for the updater executable (console, a separate utility for servers/agents)
 from mp3standardizer.core.selfupdate import run_updater_cli
 
 if __name__ == '__main__':

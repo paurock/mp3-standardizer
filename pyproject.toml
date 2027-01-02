@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mp3-standardizer"
-version = "1.1.4"
-description = "DJ-библиотека: стандартизация имён и ID3-тегов MP3, безопасное обновление путей в базе Mixxx (ядро + CLI для любой ОС, UI для Windows)"
+version = "1.2.0"
+description = "Standardize MP3 file names and ID3 tags and safely update paths in the Mixxx database (core + CLI for any OS, UI for Windows)"
 readme = "README.md"
 requires-python = ">=3.8"
 dependencies = [
@@ -26,6 +26,7 @@ classifiers = [
 
 [project.scripts]
 mp3std = "mp3standardizer.cli:main"
+mp3rename = "mp3standardizer.renamer.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/paurock/mp3-standardizer"
@@ -41,3 +42,6 @@ py-modules = [
 
 [tool.setuptools.packages.find]
 include = ["mp3standardizer*"]
+
+[tool.setuptools.package-data]
+mp3standardizer = ["locales/*.json"]

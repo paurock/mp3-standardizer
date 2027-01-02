@@ -27,4 +27,8 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: Verify console script
-        run: mp3std --version
+        run: |
+          mp3std --version
+          mp3rename --version
+      - name: Check language packs
+        run: python tools/i18n_tool.py check

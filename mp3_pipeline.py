@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Совместимая точка входа пайплайна.
+"""Compatibility entry point of the pipeline.
 
-Код переехал в пакет:
-  * ядро пайплайна: mp3standardizer.core.pipeline (run_pipeline);
-  * окно:           mp3standardizer.ui.pipeline_app;
-  * CLI:            mp3standardizer.cli (mp3std run ...).
+The code moved into the package:
+  * pipeline core: mp3standardizer.core.pipeline (run_pipeline);
+  * window:        mp3standardizer.ui.pipeline_app;
+  * CLI:           mp3standardizer.cli (mp3std run ...).
 
-Запуск как раньше:
-  pythonw mp3_pipeline.py                 — окно с шагами;
+Usage, same as before:
+  pythonw mp3_pipeline.py                 - step-by-step window;
   python mp3_pipeline.py --version
 
-То же без окна (любая ОС):
-  python -m mp3standardizer run "ПАПКА" --no-db
-  python -m mp3standardizer run "ПАПКА" --yes
+The same without a window (any OS):
+  python -m mp3standardizer run "FOLDER" --no-db
+  python -m mp3standardizer run "FOLDER" --yes
 """
 import sys
 
 from mp3standardizer import __version__
-from mp3standardizer.core.pipeline import (  # noqa: F401  (совместимость импорта)
+from mp3standardizer.i18n import tr
+from mp3standardizer.core.pipeline import (  # noqa: F401  (import compatibility)
     collect_folder_mp3s,
     collect_selected_mp3s,
     common_folder,
@@ -32,7 +33,7 @@ def run_gui():
 
 
 def __getattr__(name):
-    # PipelineApp импортируется лениво: tkinter нужен только для окна.
+    # PipelineApp is imported lazily: tkinter is only needed for the window.
     if name == 'PipelineApp':
         from mp3standardizer.ui.pipeline_app import PipelineApp
         return PipelineApp
@@ -44,8 +45,8 @@ def main(argv=None):
 
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(
-        description='Пайплайн: выбор треков → стандартизация имён MP3 → обновление базы Mixxx '
-                    '(совместимая обёртка; см. mp3std run)')
+        description=tr('Pipeline: pick tracks → standardize MP3 names → update the Mixxx database '
+                       '(compatibility wrapper; see mp3std run)'))
     ap.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     ap.parse_args(argv)
     run_gui()

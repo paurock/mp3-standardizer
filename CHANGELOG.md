@@ -1,99 +1,71 @@
 # Changelog
 
-Все заметные изменения проекта. Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — по [Semantic Versioning](https://semver.org/lang/ru/).
+All notable changes. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.1.4] — 2027-01-02
+## [1.2.0] - 2027-01-02
 
-### Добавлено
+### Added
 
-- Автоматический выбор файла с метками Mixxx при конфликте имён: опция `--prefer-cued` и чекбокс в начале GUI-пайплайна. Если метки есть только у одной стороны, она сохраняется без диалога; при одинаковом наличии/отсутствии меток действует прежний диалог.
-- Сохранение настройки автоматического выбора в `settings.json`.
-- Генерация Windows VERSIONINFO для CLI, GUI и updater из `mp3standardizer.__version__`; релизный workflow проверяет `FileVersion` и `ProductVersion`.
-- Команда `mp3std_updater.exe --version`.
+- **MP3 Renamer**, a standalone program that standardizes MP3 files without Mixxx: `mp3renamer_gui.exe`, `mp3renamer_cli.exe`, the `mp3rename` command. It has its own releases (`renamer-vX.Y.Z`), updates and data folder and is built from the same core as MP3 Standardizer.
+- **Interrupted runs can be continued** from the same file after a crash, a closed window, a power cut, a disconnected drive or a full disk: a question at the next launch, `resume` on the command line. Free space is checked before each file is written.
+- The window can be closed during the work: the program stops after the current file.
+- **Interface languages**: English and Russian, switched in the window, with `--lang` or with `MP3STANDARDIZER_LANG`. Language packs are JSON files; third-party packs are picked up from the `locales` folder in the data folder.
+- The option to keep the file with Mixxx cues is also in the separate standardization window.
 
-### Изменено
+### Changed
 
-- Версия пакета: `1.1.4` (`pyproject.toml`, `mp3standardizer/__init__.py`).
-- Updater собирается как console executable, чтобы `--version` и `--help` возвращали вывод при запуске из терминала.
-- В инструкции по ярлыкам исключено добавление номера версии в их имя; версию следует смотреть в свойствах EXE.
+- **Originals are no longer copied to `backup` on every run.** The copy can be turned on with a checkbox or `--backup`. A file deleted by a merge is still always copied.
+- Keeping the file with cues automatically counts only cues set by the user. Mixxx adds the main cue, intro and outro to analyzed tracks by itself, and because of them the option almost never worked. If the other file has playlists, crates, rating, history, a comment or a color, the program asks.
+- After such a merge the record of the deleted file is removed from the Mixxx database even if Mixxx has analyzed it, so the record with the cues gets the new path.
+- One locked or damaged file no longer stops the whole run.
+- Code, comments, documentation and `.cmd` file names are in English. The default interface language follows the system.
+- New file and folder names: `report.txt`, `merged_files`, `MP3Standardizer_old_files` (an existing folder with the old name is still used).
 
-### Проверки
+### Fixed
 
-- Добавлены тесты выбора стороны конфликта по наличию меток и тесты генерации version resource / `updater --version`.
-- Релизный workflow проверяет совпадение версии всех трёх EXE с версией пакета.
+- A file renamed right before a crash was missing from the log, so its path could not be updated in Mixxx.
+- A log line cut off by a crash damaged the next one.
 
-## [1.1.3] — 2027-01-02
+## [1.1.4] - 2027-01-02
 
-### Изменено
+### Added
 
-- Версия пакета: `1.1.3` (`pyproject.toml`, `mp3standardizer/__init__.py`).
-- Релизная сборка включает механизм автообновления: в релиз добавлен `mp3std_updater.exe` и его контрольная сумма в `SHA256SUMS.txt`.
-- `target_asset_name`: корректное определение имени EXE по Windows- и POSIX-путям (тесты проходят на Linux/macOS).
+- Automatic choice of the file with Mixxx cues on a name conflict: `--prefer-cued` and a checkbox in the pipeline, saved in `settings.json`.
+- Windows VERSIONINFO for the CLI, GUI and updater generated from the package version and checked by the release workflow.
+- `mp3std_updater.exe --version`.
 
-### Исправлено
+### Changed
 
-- `mp3std_updater.exe --help` в windowed-сборке с перенаправленным выводом падал с `UnicodeEncodeError` (cp1252) и зависал на модальном окне с трейсбеком. Теперь stdout/stderr перенастраиваются на UTF-8 с заменой непечатаемых символов.
-- Smoke-тест updater-EXE в релизном workflow ограничен таймаутом (30 с), чтобы ошибка не вешала сборку.
+- The updater is built as a console executable, so `--version` and `--help` print in a terminal.
 
-## [1.1.2] — 2027-01-01
+## [1.1.3] - 2027-01-02
 
-### Добавлено
+### Changed
 
-- Автоматическое обновление из GitHub Releases (Windows CLI + GUI): при запуске собранные EXE сами проверяют наличие новой стабильной версии.
-  - Проверка через GitHub Releases API; draft- и prerelease-релизы игнорируются, выбирается максимальная стабильная версия.
-  - Сравнение версий через `packaging.version.Version` (PEP 440) с запасным сравнением числовых кортежей.
-  - Проверка не чаще одного раза в сутки (отметка в `update_state.json` в папке данных приложения).
-  - Загрузка нужного EXE (`mp3std_gui.exe`, `mp3std_cli.exe` или `mp3std_updater.exe`) и `SHA256SUMS.txt`; установка только после совпадения SHA-256.
-  - Отдельный `mp3std_updater.exe`: дожидается выхода приложения, делает резервную копию в `.update_backup`, заменяет EXE и перезапускает приложение; при ошибке — откат к старой версии. Файл-блокировка защищает от одновременных обновлений.
-  - Оффлайн-режим: сетевые ошибки не мешают запуску приложения.
-  - Пользовательские данные (настройки, журнал, база Mixxx, музыкальные файлы) не затрагиваются.
-  - CLI-флаги: `--check-updates` (принудительная проверка и выход, поддерживает `--json`) и `--no-update-check` (отключение автопроверки на запуск).
-  - Переменная окружения `MP3STANDARDIZER_UPDATE_CHECK` и настройка `"update_check": false` в `settings.json`.
-  - GUI-диалог обновления: текущая и новая версии, кнопки «Обновить» / «Позже», прогресс загрузки, предложение перезапуска после установки; ошибки обновления не блокируют работу приложения.
-- Модуль ядра `mp3standardizer/core/selfupdate.py` (общий для CLI и GUI).
-- Точка входа `entry_updater.py` для отдельного updater-EXE.
-- CI: сборка и публикация `mp3std_updater.exe`, включение его в `SHA256SUMS.txt`.
-- Тесты `tests/test_selfupdate.py` (37 тестов: сравнение версий, ответы API, контрольные суммы, загрузка, замена EXE, откат, блокировка, CLI-флаги); сеть полностью замокана.
+- The release includes `mp3std_updater.exe` and its checksum.
+- `target_asset_name` handles Windows and POSIX paths.
 
-### Изменено
+### Fixed
 
-- Версия пакета: `1.1.2` (`pyproject.toml`, `mp3standardizer/__init__.py`).
-- `mp3standardizer/cli.py`: глобальные флаги `--check-updates` / `--no-update-check` и фоновая проверка обновлений при запуске.
-- `mp3standardizer/ui/pipeline_app.py`: `run_gui(check_updates=True)` и диалог обновления.
-- `pyproject.toml`: зависимость `packaging>=21` для сравнения версий.
+- `mp3std_updater.exe --help` with redirected output failed with `UnicodeEncodeError` and hung.
+- The updater smoke test in the release workflow has a 30 s timeout.
 
-## [1.0.0] — 2027-01-01
+## [1.1.2] - 2027-01-01
 
-Первый публичный релиз.
+### Added
 
-### Добавлено
+- Self-update from GitHub Releases: at most one check a day, SHA-256 verification, a separate updater with backup and rollback, `--check-updates`, `--no-update-check`, `MP3STANDARDIZER_UPDATE_CHECK`.
 
-- Пошаговый пайплайн `mp3_pipeline.py`: одна кнопка «Выбрать файлы или папку…» (в системном окне кнопка «Выбрать» берёт отмеченные файлы, а если ничего не отмечено — открытую в окне папку; «Отмена» закрывает окно без изменений), список выбранных треков с галочками, необязательное обновление базы Mixxx после стандартизации, итоговый экран «Поздравляем!» с кратким результатом и сворачиваемыми техническими подробностями.
-- Оформление всех окон под светлую/тёмную тему Windows и системный акцентный цвет (`ui_theme.py`), включая тёмный заголовок окна; без сторонних зависимостей.
-- Стандартизация подмножества файлов: `process_folder(..., files=[...])` обрабатывает только отмеченные треки, учитывает имена неотмеченных файлов при проверке конфликтов и пишет журнал только по обработанным файлам.
-- Первая утилита `standardize_names.py`: стандартизация имён MP3 (`Исполнитель - Название.mp3`) и тегов ID3v2.3, очистка рекламного мусора, поиск альбома/года/жанра/обложки в Deezer и iTunes, опциональная нумерация треков, предпросмотр, резервные копии и отчёты.
-- Сохранение дополнительных кадров, включая `TPE2` (album artist), `TCOM` (композитор) и `TIT1` (группировка).
-- Проверка библиотеки Mixxx перед стандартизацией: файлы в корнях библиотеки и свежие файлы вне библиотеки; блокировка работы при запущенном Mixxx.
-- Окно сравнения конфликтов имён с сохранением обоих файлов по умолчанию и явным подтверждением слияния.
-- Постоянный журнал переименований `rename_log.jsonl` (append-only, UTF-8 JSONL) с полными путями, `audio_md5`, размерами и признаками библиотеки.
-- Вторая утилита `mixxx_path_updater.py` (GUI + `--cli`): предпросмотр и применение обновлений путей в базе Mixxx.
-- Сопоставление нового файла по точному пути из журнала, по папке из базы + новому имени + `audio_md5`, а также запасной поиск по `audio_md5` по библиотеке.
-- Обновление только разрешённых полей (`track_locations.location/filename/directory/filesize`, `fs_deleted`, `needs_verification`; `library.artist/title/album/year/genre/album_artist/composer/grouping`) с сохранением меток, хоткью, BPM, beatgrid, тональности, комментария, рейтинга, трек-номеров, плейлистов, крейтов, истории, анализа и обложки.
-- Конфликты (занятый путь, несовпадение `audio_md5`, несколько кандидатов, два трека на один путь и др.) не применяются и попадают в отчёт.
-- Автоматическое распознавание пустых дубликатов, импортированных Mixxx при открытии между стандартизацией и обновлением: дубликат удаляется, старая запись с данными получает новый путь.
-- Обязательный бэкап существующей базы перед применением в `Desktop\MixxxDB_backup\mixxxdb_<дата>_<время>.sqlite`, отчёт рядом, `PRAGMA integrity_check` после обновления.
-- Опциональный перенос старых дубликатов файлов в `Desktop\MP3Standardizer_старые_файлы\` после успешного обновления базы и проверки ссылок и `audio_md5`.
-- Общий модуль `mixxx_lib.py`, Windows-лаунчеры `.cmd` (включая запуск пайплайна), русская документация `README.md`.
+## [1.0.0] - 2027-01-01
 
-### Инфраструктура (этот релиз)
+First public release.
 
-- Общий пакет `mp3standardizer/` с кроссплатформенным ядром `core/` (стандартная библиотека Python, без Tkinter), CLI `cli.py` (`mp3std` / `python -m mp3standardizer`) и окнами `ui/` под Windows; старые скрипты в корне остались как точки входа.
-- CLI: `standardize`, `update-db`, `run`, `doctor`, `gui` с `--json`, кодами возврата (0/1/2/3); кроссплатформенные пути по умолчанию для Windows/Linux/macOS через `core/paths.py`.
-- Тесты на `unittest` (`python -m unittest discover -s tests`) и GitHub Actions CI на Windows/Linux/macOS.
-- Интерфейс элементов окна можно расширять для других ОС в `ui/` без изменения ядра.
+### Added
 
-### Безопасность
-
-- Бэкап базы создаётся до любых изменений; существующие бэкапы не перезаписываются.
-- Аудиоданные MP3 не изменяются и проверяются по MD5.
-- Реальные база и файлы не затрагиваются в режиме предпросмотра.
+- Step-by-step pipeline: choosing files or a folder, track list, standardization, optional Mixxx database update, summary.
+- Standardization of MP3 names and ID3v2.3 tags, ad cleanup, album/year/genre/cover lookup in Deezer and iTunes, numbering, preview, reports.
+- Name conflict comparison window.
+- Permanent rename log `rename_log.jsonl`.
+- Mixxx database update with preview, mandatory backup, conflict report and integrity check; cues, BPM, playlists and other user data are kept.
+- Recognition of empty duplicates imported by Mixxx between the two stages.
+- Command line `mp3std`, windows that follow the Windows theme, tests and CI on Windows, Linux and macOS.

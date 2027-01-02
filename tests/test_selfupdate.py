@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Тесты автообновления (mp3standardizer.core.selfupdate). Сеть замокана."""
+"""Self-update tests (mp3standardizer.core.selfupdate). The network is mocked."""
 import hashlib
 import io
 import os
@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ['MP3STANDARDIZER_LANG'] = 'en'  # expected texts are in English
 
 from mp3standardizer.core import selfupdate as su  # noqa: E402
 
@@ -79,9 +80,9 @@ class VersionTests(unittest.TestCase):
         self.assertTrue(su.is_newer('1.2', '1.1.9'))
         self.assertFalse(su.is_newer('abc', 'abc'))
 
-    @unittest.skipIf(getattr(su, '_PkgVersion', None) is None, 'packaging не установлен')
+    @unittest.skipIf(getattr(su, '_PkgVersion', None) is None, 'packaging is not installed')
     def test_is_newer_uses_packaging_version(self):
-        # PEP 440: стабильный релиз новее пререлиза с той же версией
+        # PEP 440: a stable release is newer than a prerelease of the same version
         self.assertTrue(su.is_newer('1.0.0', '1.0.0rc1'))
         self.assertFalse(su.is_newer('1.0.0rc1', '1.0.0'))
         self.assertTrue(su.is_newer('v2.0.0', 'v1.99.99'))
@@ -118,10 +119,10 @@ class CheckUpdateTests(unittest.TestCase):
         self.assertFalse(info['error'])
 
     def test_check_update_network_error_is_not_fatal(self):
-        fetcher, _ = _fetcher_with(su.UpdateError('сеть недоступна: нет связи'))
+        fetcher, _ = _fetcher_with(su.UpdateError('network unavailable: no connection'))
         info = su.check_update(current='1.2.0', fetcher=fetcher)
         self.assertFalse(info['available'])
-        self.assertTrue('сеть' in info['error'])
+        self.assertTrue('network' in info['error'])
 
     def test_check_update_no_releases(self):
         fetcher, _ = _fetcher_with([])
@@ -284,7 +285,7 @@ class InstallUpdateTests(unittest.TestCase):
             target, _ = self._make_pair(d)
             report = su.install_update(target, os.path.join(d, 'nope.exe'), relaunch=False)
             self.assertFalse(report['ok'])
-            self.assertIn('не найден', report['error'])
+            self.assertIn('not found', report['error'])
 
     def test_install_rollback_when_postcheck_fails(self):
         with tempfile.TemporaryDirectory() as d:
@@ -345,17 +346,17 @@ class UpdaterCliTests(unittest.TestCase):
 
     def test_run_updater_cli_rejects_missing_target(self):
         with tempfile.TemporaryDirectory() as d:
-            # Изолируем папку данных: отказ пишется в update_log.txt,
-            # тест не должен трогать реальные данные приложения.
+            # Isolate the data folder: the refusal is written to update_log.txt,
+            # the test must not touch real application data.
             with mock.patch.object(su.paths, 'app_data_dir', return_value=d):
                 code = su.run_updater_cli(['--target', 'does_not_exist.exe', '--new', 'new.exe', '--sha256', 'ab' * 32])
             self.assertEqual(code, 1)
             self.assertFalse(os.path.exists(os.path.join(d, 'update.lock')))
 
     def test_run_updater_cli_help_with_cp1252_stdout(self):
-        # Windowed-сборка + перенаправленный вывод: stdout в cp1252 не умеет
-        # русский текст (--help падал с UnicodeEncodeError). Должен помочь
-        # без исключения и вернуть код 0 через SystemExit.
+        # Windowed build + redirected output: cp1252 stdout cannot print
+        # localized text (--help failed with UnicodeEncodeError). It must print
+        # help without an exception and return code 0 through SystemExit.
         out_buf = io.BytesIO()
         err_buf = io.BytesIO()
         out_stream = io.TextIOWrapper(out_buf, encoding='cp1252', errors='strict')
@@ -415,21 +416,21 @@ class CliUpdateTests(unittest.TestCase):
             with redirect_stdout(buf):
                 code = cli_mod.main(['--check-updates'])
         self.assertEqual(code, cli_mod.EXIT_OK)
-        self.assertIn('Доступно обновление', buf.getvalue())
+        self.assertIn('Update available', buf.getvalue())
 
     def test_check_updates_error(self):
         from mp3standardizer import cli as cli_mod
         import io
         from contextlib import redirect_stdout, redirect_stderr
         info = {'available': False, 'current': '1.2.0', 'latest': '', 'tag': '',
-                'html_url': '', 'assets': {}, 'error': 'сеть недоступна'}
+                'html_url': '', 'assets': {}, 'error': 'network unavailable'}
         buf = io.StringIO()
         err = io.StringIO()
         with mock.patch.object(cli_mod.su, 'check_update', return_value=info):
             with redirect_stdout(buf), redirect_stderr(err):
                 code = cli_mod.main(['--check-updates'])
         self.assertEqual(code, cli_mod.EXIT_ERROR)
-        self.assertIn('Не удалось проверить обновления', err.getvalue())
+        self.assertIn('Could not check for updates', err.getvalue())
 
     def test_no_update_check_disables_startup_check(self):
         from mp3standardizer import cli as cli_mod
@@ -468,8 +469,8 @@ class CliUpdateTests(unittest.TestCase):
         info = {'available': False, 'current': '1.2.0', 'latest': '',
                 'tag': '', 'html_url': '', 'assets': {}, 'error': ''}
         with tempfile.TemporaryDirectory() as d:
-            # Изолируем update_state.json, чтобы не зависеть от реальных
-            # данных приложения и не писать в них.
+            # Isolate update_state.json so as not to depend on real
+            # application data and not to write to it.
             state_path = os.path.join(d, 'update_state.json')
             with mock.patch.dict(os.environ, {'MP3STANDARDIZER_UPDATE_CHECK': '1'}), \
                  mock.patch.object(cli_mod.su, '_update_state_path', return_value=state_path), \

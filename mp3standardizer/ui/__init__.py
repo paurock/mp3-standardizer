@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Интерфейс на Tkinter.
+"""Tkinter interface.
 
-Сейчас здесь Windows-ориентированные окна (тема Windows, нативный выбор файлов),
-но весь код интерфейса вызывает только публичные функции mp3standardizer.core.
-Чтобы добавить другую ОС или другой тулкит, создайте рядом новый модуль
-(например, ui/gtk_app.py или ui/native_macos.py) и точку входа в cli.py —
-ядро при этом менять не нужно.
+The windows are currently Windows-oriented (Windows theme, native file dialog),
+but all interface code calls only public functions of mp3standardizer.core.
+To add another OS or toolkit, create a new module here (for example,
+ui/gtk_app.py or ui/native_macos.py) and an entry point in cli.py;
+the core does not need to change.
 
-Состав:
-  * theme           — палитра и ttk-стили (Windows: реестр + DWM; иначе светлая тема);
-  * file_picker     — выбор файлов или папки одной кнопкой (Windows GetOpenFileNameW + Tk-fallback);
-  * conflict_dialog — диалог конфликта имён;
-  * standardizer_app, updater_app, pipeline_app — окна трёх инструментов.
+Contents:
+  * theme           - palette and ttk styles (Windows: registry + DWM; light theme elsewhere);
+  * file_picker     - files or a folder with one button (Windows GetOpenFileNameW + Tk fallback);
+  * language        - interface language selector;
+  * resume          - "continue the interrupted run?" question;
+  * update_dialog   - self-update dialog;
+  * conflict_dialog - name conflict dialog;
+  * standardizer_app, updater_app, pipeline_app - windows of the three tools.
 """

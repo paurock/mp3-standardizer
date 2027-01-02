@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Совместимая точка входа второй утилиты (обновление базы Mixxx).
+"""Compatibility entry point of the second utility (Mixxx database update).
 
-Код переехал в пакет:
-  * ядро:  mp3standardizer.core.updater (build_plan, apply_plan и т.д.);
-  * окно:  mp3standardizer.ui.updater_app;
-  * CLI:   mp3standardizer.cli (mp3std update-db ...).
+The code moved into the package:
+  * core:   mp3standardizer.core.updater (build_plan, apply_plan, etc.);
+  * window: mp3standardizer.ui.updater_app;
+  * CLI:    mp3standardizer.cli (mp3std update-db ...).
 
-Запуск как раньше:
-  pythonw mixxx_path_updater.py              — окно;
-  python mixxx_path_updater.py --cli         — предпросмотр в консоли;
-  python mixxx_path_updater.py --cli --apply — применить (с бэкапом базы);
+Usage, same as before:
+  pythonw mixxx_path_updater.py              - window;
+  python mixxx_path_updater.py --cli         - preview in the console;
+  python mixxx_path_updater.py --cli --apply - apply (with a database backup);
       [--db PATH] [--log PATH] [--backup-dir DIR] [--old-dupes-dir DIR]
       [--move-old] [--no-scan]
 
-Новый способ (одинаков для всех ОС, без окна):
+New way (the same on every OS, no window):
   python -m mp3standardizer update-db
   python -m mp3standardizer update-db --apply --yes
 """
 import sys
 
 from mp3standardizer import __version__
-from mp3standardizer.core.updater import *  # noqa: F401,F403  (совместимость импорта)
+from mp3standardizer.i18n import tr
+from mp3standardizer.core.updater import *  # noqa: F401,F403  (import compatibility)
 from mp3standardizer.core.updater import apply_plan, build_plan  # noqa: F401
 
 
@@ -36,17 +37,22 @@ def main(argv=None):
 
     argv = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(
-        description='Обновить пути и метаданные в базе Mixxx по журналу стандартизации '
-                    '(совместимая обёртка; см. mp3std update-db)')
-    ap.add_argument('--cli', action='store_true', help='консольный режим')
-    ap.add_argument('--apply', action='store_true', help='применить изменения (иначе только предпросмотр)')
-    ap.add_argument('--yes', action='store_true', help='не спрашивать подтверждение (для скриптов)')
-    ap.add_argument('--db', default='', help='путь к базе Mixxx (по умолчанию — реальная база)')
-    ap.add_argument('--log', default='', help='путь к журналу переименований')
-    ap.add_argument('--backup-dir', default='', help='папка для бэкапа базы')
-    ap.add_argument('--old-dupes-dir', default='', help='папка для старых дубликатов')
-    ap.add_argument('--move-old', action='store_true', help='перемещать старые дубликаты в папку старых файлов')
-    ap.add_argument('--no-scan', action='store_true', help='не искать файл по всей библиотеке')
+        description=tr('Update paths and metadata in the Mixxx database from the standardization '
+                       'log (compatibility wrapper; see mp3std update-db)'))
+    ap.add_argument('--cli', action='store_true', help=tr('console mode'))
+    ap.add_argument('--apply', action='store_true', help=tr('apply the changes (preview only '
+                                                            'otherwise)'))
+    ap.add_argument('--yes', action='store_true', help=tr('do not ask for confirmation (for '
+                                                          'scripts)'))
+    ap.add_argument('--db', default='', help=tr('path to the Mixxx database (default: the real '
+                                                'database)'))
+    ap.add_argument('--log', default='', help=tr('path to the rename log'))
+    ap.add_argument('--backup-dir', default='', help=tr('folder for the database backup'))
+    ap.add_argument('--old-dupes-dir', default='', help=tr('folder for old duplicates'))
+    ap.add_argument('--move-old', action='store_true', help=tr('move old duplicates to the '
+                                                               'old-files folder'))
+    ap.add_argument('--no-scan', action='store_true', help=tr('do not search the whole library for '
+                                                              'a file'))
     ap.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     args = ap.parse_args(argv)
     cli_mode = bool(args.cli or args.apply or args.yes or args.db or args.log or args.backup_dir

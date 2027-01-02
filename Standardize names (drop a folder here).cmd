@@ -2,7 +2,7 @@
 chcp 65001 >nul
 setlocal
 if "%~1"=="" (
-  echo Перетащите папку с MP3 на этот файл.
+  echo Drop a folder with MP3 files onto this file.
   echo.
   pause
   exit /b

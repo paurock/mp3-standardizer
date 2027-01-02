@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Запуск командной строки: python -m mp3standardizer ..."""
+"""Run the command line: python -m mp3standardizer ..."""
 import sys
 
 from .cli import main

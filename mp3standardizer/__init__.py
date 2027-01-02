@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
 """MP3 Standardizer + Mixxx Path Updater.
 
-Пакет разделён на слои:
-  * mp3standardizer.core — ядро на стандартной библиотеке, без Tkinter и без привязки к ОС
-    (standardize, updater, mixxx, pipeline, paths, settings);
-  * mp3standardizer.cli — командная строка (mp3std / python -m mp3standardizer);
-  * mp3standardizer.ui — интерфейс на Tkinter (сейчас Windows-ориентированный).
+The package is split into layers:
+  * mp3standardizer.core - standard-library core without Tkinter or OS dependencies
+    (standardize, session, library, updater, mixxx, pipeline, paths, settings);
+  * mp3standardizer.i18n and mp3standardizer.locales - interface languages;
+  * mp3standardizer.cli - command line (mp3std / python -m mp3standardizer);
+  * mp3standardizer.ui - Tkinter interface (currently Windows-oriented);
+  * mp3standardizer.renamer - MP3 Renamer, the standalone program without Mixxx.
 
-Подробности — в README.md и CONTRIBUTING.md.
+See README.md and CONTRIBUTING.md for details.
 """
 
-__version__ = '1.1.4'
+__version__ = '1.2.0'

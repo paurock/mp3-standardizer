@@ -1,29 +1,34 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Ядро обновления базы Mixxx по журналу стандартизации.
+"""Core of the Mixxx database update from the standardization log.
 
-Чистый Python (стандартная библиотека + sqlite3), без Tkinter:
-  * build_plan(db_path, log_path, scan_library) — предпросмотр изменений;
-  * apply_plan(plan, ...) — безопасное применение с бэкапом SQLite и отчётом;
-  * format_plan / format_apply_result / plan_counts — текстовые отчёты.
+Pure Python (standard library + sqlite3), no Tkinter:
+  * build_plan(db_path, log_path, scan_library) - preview of the changes;
+  * apply_plan(plan, ...) - safe update with an SQLite backup and a report;
+  * format_plan / format_apply_result / plan_counts - text reports.
 
-Окно — в mp3standardizer.ui.updater_app, командная строка — mp3standardizer.cli.
+The window is in mp3standardizer.ui.updater_app, the command line in mp3standardizer.cli.
 """
 import os
 import re
 import sqlite3
 import time
 
+from ..i18n import N_, tr
 from . import mixxx as mx
+from .standardize import is_user_cue
 
-# Поля library, которые обновляются из тегов нового файла (только если тег не пустой).
+# `integrity` value of a result when nothing was written to the database.
+NOT_REQUIRED = 'not_required'
+
+# library fields updated from the new file's tags (only when the tag is not empty).
 ALLOWED_META = ('artist', 'title', 'album', 'year', 'genre', 'album_artist', 'composer', 'grouping')
 
-# Метаданные, изменение которых после предпросмотра должно отменять удаление.
+# Metadata whose change after the preview must cancel a deletion.
 DELETE_SNAPSHOT_FIELDS = (*ALLOWED_META, 'tracknumber')
 
 
-# --------------------------------------------------------------------------- загрузка данных
+# --------------------------------------------------------------------------- loading data
 
 
 def load_db_tracks(con):
@@ -50,9 +55,9 @@ def load_db_tracks(con):
     return out
 
 
-def track_counts(con, tr):
-    lib_id = tr.get('lib_id')
-    loc_id = tr.get('loc_id')
+def track_counts(con, track):
+    lib_id = track.get('lib_id')
+    loc_id = track.get('loc_id')
     counts = {'cues': 0, 'playlists': 0, 'crates': 0, 'analysis': 0}
     if lib_id is not None:
         counts['cues'] = con.execute("SELECT COUNT(*) FROM cues WHERE track_id=?", (lib_id,)).fetchone()[0]
@@ -62,69 +67,76 @@ def track_counts(con, tr):
     return counts
 
 
-def is_fresh_mixxx_duplicate(con, tr):
-    """True, если запись похожа на только что импортированный Mixxx дубликат без данных пользователя.
+def is_fresh_mixxx_duplicate(con, track, ignore_analysis=False):
+    """True if the record looks like a duplicate Mixxx has just imported, with no user data.
 
-    Возвращает (bool, причина_отказа). Проверяем метки, плейлисты, крейты, анализ,
-    рейтинг, историю, комментарий, цвет, BPM, тональность, beatgrid и т.п.
+    Returns (bool, reason for refusal). Checks cues, playlists, crates, analysis,
+    rating, history, comment, color, BPM, key, beatgrid, etc.
+
+    `ignore_analysis` is used for a file that lost an automatic merge by cues:
+    what Mixxx generates by itself (BPM, key, beatgrid, analysis, automatic
+    cues) does not count as user data there.
     """
-    if tr.get('lib_id') is None:
-        return False, 'нет строки library'
-    counts = track_counts(con, tr)
+    if track.get('lib_id') is None:
+        return False, tr('no library row')
+    counts = track_counts(con, track)
+    if ignore_analysis:
+        counts['analysis'] = 0
+        counts['cues'] = sum(1 for r in con.execute(
+            "SELECT type, hotcue FROM cues WHERE track_id=?", (track['lib_id'],)) if is_user_cue(dict(r)))
     if any(counts.get(k) for k in ('cues', 'playlists', 'crates', 'analysis')):
-        return False, 'есть метки/плейлисты/крейты/анализ'
+        return False, tr('has cues/playlists/crates/analysis')
     row = con.execute(
         "SELECT rating, timesplayed, played, comment, color, bpm, key, beats, last_played_at, mixxx_deleted "
-        "FROM library WHERE id=?", (tr['lib_id'],)).fetchone()
+        "FROM library WHERE id=?", (track['lib_id'],)).fetchone()
     if not row:
-        return False, 'нет строки library'
+        return False, tr('no library row')
     d = dict(row)
     reasons = []
     if d.get('rating') or 0:
-        reasons.append('рейтинг')
+        reasons.append(tr('rating'))
     if (d.get('timesplayed') or 0) or (d.get('played') or 0):
-        reasons.append('прослушивания')
+        reasons.append(tr('play count'))
     if (d.get('comment') or '').strip():
-        reasons.append('комментарий')
+        reasons.append(tr('comment'))
     if d.get('color') not in (None, 0):
-        reasons.append('цвет')
-    if d.get('bpm') or 0:
+        reasons.append(tr('color'))
+    if not ignore_analysis and d.get('bpm'):
         reasons.append('BPM')
-    if (d.get('key') or '').strip():
-        reasons.append('тональность')
-    if d.get('beats'):
+    if not ignore_analysis and (d.get('key') or '').strip():
+        reasons.append(tr('key'))
+    if not ignore_analysis and d.get('beats'):
         reasons.append('beatgrid')
     if d.get('last_played_at'):
-        reasons.append('последнее прослушивание')
+        reasons.append(tr('last played time'))
     if d.get('mixxx_deleted'):
-        reasons.append('помечен удалённым')
+        reasons.append(tr('marked as deleted'))
     return (not reasons), ', '.join(reasons)
 
 
 def can_delete_track_now(con, item):
-    """Повторно проверить право удаления внутри write-транзакции.
+    """Check the right to delete again inside the write transaction.
 
-    План может устареть после предпросмотра: Mixxx или пользователь могли
-    добавить метки, анализ или другие данные. При любой неоднозначности
-    удаление запрещается.
+    The plan may be stale after the preview: Mixxx or the user could have
+    added cues, analysis or other data. Any ambiguity forbids the deletion.
     """
     loc_id = item.get('loc_id')
     if loc_id is None:
-        return False, 'нет loc.id'
+        return False, tr('no loc.id')
 
     location = con.execute(
         "SELECT location FROM track_locations WHERE id=?", (loc_id,)
     ).fetchone()
     if not location:
-        return False, 'запись track_locations уже отсутствует'
+        return False, tr('the track_locations record no longer exists')
     if mx.norm_key(location['location']) != mx.norm_key(item.get('old_path')):
-        return False, 'путь записи изменился после предпросмотра'
+        return False, tr('the record path changed after the preview')
 
     libraries = con.execute(
         "SELECT id FROM library WHERE location=? ORDER BY id", (loc_id,)
     ).fetchall()
     if len(libraries) != 1:
-        return False, f'ожидалась одна строка library, найдено: {len(libraries)}'
+        return False, tr('expected one library row, found: {libraries_count}', libraries_count=len(libraries))
 
     current = {'loc_id': loc_id, 'lib_id': libraries[0]['id']}
     snapshot = item.get('metadata_snapshot') or {}
@@ -134,14 +146,14 @@ def can_delete_track_now(con, item):
             f"SELECT {columns} FROM library WHERE id=?", (current['lib_id'],)
         ).fetchone()
         if not row:
-            return False, 'строка library исчезла после предпросмотра'
+            return False, tr('the library row disappeared after the preview')
         changed = [field for field in DELETE_SNAPSHOT_FIELDS
                    if row[field] != snapshot.get(field)]
         if changed:
-            return False, 'метаданные изменились после предпросмотра: ' + ', '.join(changed)
+            return False, tr('metadata changed after the preview: ') + ', '.join(changed)
 
-    fresh, reason = is_fresh_mixxx_duplicate(con, current)
-    return (True, '') if fresh else (False, reason or 'обнаружены пользовательские данные')
+    fresh, reason = is_fresh_mixxx_duplicate(con, current, item.get('ignore_analysis', False))
+    return (True, '') if fresh else (False, reason or tr('user data found'))
 
 
 def load_log_entries(log_path):
@@ -160,7 +172,7 @@ def load_log_entries(log_path):
     return renames, merges
 
 
-def compute_meta_updates(info, tr):
+def compute_meta_updates(info, track):
     vals = {
         'artist': (info.get('artist') or '').strip(),
         'title': (info.get('title') or '').strip(),
@@ -177,7 +189,7 @@ def compute_meta_updates(info, tr):
         val = vals.get(field, '')
         if not val:
             continue
-        old = tr.get(field)
+        old = track.get(field)
         old_s = '' if old is None else str(old)
         if old_s != val:
             updates[field] = val
@@ -185,7 +197,7 @@ def compute_meta_updates(info, tr):
     return updates, changes
 
 
-# --------------------------------------------------------------------------- планирование
+# --------------------------------------------------------------------------- planning
 
 
 def build_plan(db_path=None, log_path=None, scan_library=True):
@@ -201,7 +213,7 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
         roots = db.roots()
         renames, merges = load_log_entries(log_path)
 
-        # ---- индекс журнала ----
+        # ---- log index ----
         by_old_key = {}
         by_old_base = {}
         for e in renames:
@@ -211,39 +223,45 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
         for lst in by_old_base.values():
             lst.sort(key=lambda x: x['_idx'], reverse=True)
 
-        # ---- удаления после слияния ----
+        # ---- deletions after a merge ----
         items = []
         deleted_loc_ids = set()
         for e in merges:
-            tr = loc_by_key.get(mx.norm_key(e['old_path']))
-            if tr:
-                if tr['loc_id'] in deleted_loc_ids:
+            track = loc_by_key.get(mx.norm_key(e['old_path']))
+            if track:
+                if track['loc_id'] in deleted_loc_ids:
                     continue
-                deleted_loc_ids.add(tr['loc_id'])
-                counts = track_counts(con, tr)
-                fresh, why = is_fresh_mixxx_duplicate(con, tr)
+                deleted_loc_ids.add(track['loc_id'])
+                counts = track_counts(con, track)
+                fresh, why = is_fresh_mixxx_duplicate(con, track, bool(e.get('cue_preference')))
                 if not fresh:
                     items.append({
-                        'status': 'conflict_merge_has_user_data', 'loc_id': tr['loc_id'], 'lib_id': tr.get('lib_id'),
-                        'old_path': tr['location'], 'merged_into': e.get('merged_into', ''),
-                        'metadata_snapshot': {field: tr.get(field) for field in DELETE_SNAPSHOT_FIELDS},
-                        'title': tr.get('title') or '', 'artist': tr.get('artist') or '',
+                        'status': 'conflict_merge_has_user_data', 'loc_id': track['loc_id'], 'lib_id': track.get('lib_id'),
+                        'old_path': track['location'], 'merged_into': e.get('merged_into', ''),
+                        'metadata_snapshot': {field: track.get(field) for field in DELETE_SNAPSHOT_FIELDS},
+                        'title': track.get('title') or '', 'artist': track.get('artist') or '',
                         'counts': counts, 'entry': e, 'details': [
-                            f"запись содержит пользовательские данные: {why}",
-                            f"старые метки/плейлисты/крейты/анализ: {counts['cues']}, {counts['playlists']}, "
-                            f"{counts['crates']}, {counts['analysis']}",
+                            tr('the record contains user data: {why}', why=why),
+                            tr('old cues/playlists/crates/analysis: {cues}, {playlists}, {crates}, '
+                               '{analysis}',
+                               cues=counts['cues'], playlists=counts['playlists'], crates=counts['crates'],
+                               analysis=counts['analysis']),
                         ],
                     })
                 else:
                     items.append({
-                        'status': 'delete_merged', 'loc_id': tr['loc_id'], 'lib_id': tr.get('lib_id'),
-                        'old_path': tr['location'], 'merged_into': e.get('merged_into', ''),
-                        'title': tr.get('title') or '', 'artist': tr.get('artist') or '',
-                        'counts': counts, 'entry': e, 'metadata_snapshot': {field: tr.get(field) for field in DELETE_SNAPSHOT_FIELDS},
+                        'ignore_analysis': bool(e.get('cue_preference')),
+                        'status': 'delete_merged', 'loc_id': track['loc_id'], 'lib_id': track.get('lib_id'),
+                        'old_path': track['location'], 'merged_into': e.get('merged_into', ''),
+                        'title': track.get('title') or '', 'artist': track.get('artist') or '',
+                        'counts': counts, 'entry': e, 'metadata_snapshot': {field: track.get(field) for field in DELETE_SNAPSHOT_FIELDS},
                         'details': [
-                            f"слияние: запись будет удалена; файл оставлен: {e.get('merged_into', '')}",
-                            f"будут удалены: метки/хоткью {counts['cues']}, плейлисты {counts['playlists']}, "
-                            f"крейты {counts['crates']}, анализ {counts['analysis']}",
+                            tr('merge: the record will be deleted; file kept: {merged_into}',
+                               merged_into=e.get('merged_into', '')),
+                            tr('will be deleted: cues/hotcues {cues}, playlists {playlists}, '
+                               'crates {crates}, analysis {analysis}',
+                               cues=counts['cues'], playlists=counts['playlists'], crates=counts['crates'],
+                               analysis=counts['analysis']),
                         ],
                     })
             elif e.get('in_library'):
@@ -251,13 +269,13 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                     'status': 'conflict_merge_not_found', 'loc_id': None, 'lib_id': None,
                     'old_path': e.get('old_path', ''), 'merged_into': e.get('merged_into', ''),
                     'title': '', 'artist': '', 'details': [
-                        'запись для слияния не найдена в базе (возможно, путь или корень изменился); '
-                        'ничего не удалено'],
+                        tr('the record to merge was not found in the database (the path or root '
+                           'may have changed); nothing was deleted')],
                 })
 
         live_locs = {k: v for k, v in loc_by_key.items() if v['loc_id'] not in deleted_loc_ids}
 
-        # ---- кэши чтения файлов ----
+        # ---- file read caches ----
         info_cache = {}
         hash_cache = {}
 
@@ -279,7 +297,7 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                 hash_cache[k] = mx.audio_md5_info(info)
             return hash_cache[k], info, ''
 
-        # ---- точное сопоставление по пути из журнала (с цепочками) ----
+        # ---- exact match by the path from the log (following chains) ----
         def follow_chain(e):
             cur = e
             final = cur.get('new_path') or ''
@@ -307,12 +325,12 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                     return fp, e
             return None
 
-        # ---- дубликаты, которые Mixxx успел импортировать при открытии ----
-        # Если Mixxx открыли между стандартизацией и обновлением базы, он видит
-        # переименованный файл как новый трек и создаёт для него пустую запись.
-        # Если у новой записи нет меток/BPM/рейтинга/истории/анализа, а звук
-        # совпадает с журналом, её можно удалить, а старую запись с данными
-        # перевести на новый путь (это показывается в предпросмотре).
+        # ---- duplicates that Mixxx imported while it was open ----
+        # If Mixxx was opened between standardization and the database update, it sees
+        # the renamed file as a new track and creates an empty record for it.
+        # If the new record has no cues/BPM/rating/history/analysis and its audio
+        # matches the log, it can be deleted and the old record with the data
+        # moved to the new path (the preview shows this).
         auto_candidates = []
         for e in renames:
             old_path = e.get('old_path') or ''
@@ -360,15 +378,16 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                 'title': new_tr.get('title') or '', 'artist': new_tr.get('artist') or '',
                 'counts': counts, 'entry': e, 'auto_duplicate': True,
                 'details': [
-                    'Mixxx уже импортировал переименованный файл как новый трек — у него нет меток, '
-                    'BPM, рейтинга, комментария, истории и анализа (audio_md5 совпадает с журналом)',
-                    f"дубликат будет удалён; старая запись loc.id={old_tr['loc_id']} "
-                    f"(library.id={old_tr.get('lib_id')}) сохранит метки/BPM/данные и получит путь: {e['new_path']}",
+                    tr('Mixxx has already imported the renamed file as a new track; it has no '
+                       'cues, BPM, rating, comment, history or analysis (audio_md5 matches the log)'),
+                    tr('the duplicate will be deleted; the old record loc.id={loc_id} '
+                       '(library.id={lib_id}) keeps its cues/BPM/data and gets the path: {new_path}',
+                       loc_id=old_tr['loc_id'], lib_id=old_tr.get('lib_id'), new_path=e['new_path']),
                 ],
             })
         live_locs = {k: v for k, v in loc_by_key.items() if v['loc_id'] not in deleted_loc_ids}
 
-        # ---- ленивый индекс файлов библиотеки по размеру (для поиска по всей библиотеке) ----
+        # ---- lazy index of library files by size (for the whole-library search) ----
         files_by_size = None
 
         def get_files_by_size():
@@ -399,26 +418,29 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                         files_by_size.setdefault(sz, []).append(p)
             return files_by_size
 
-        def conflict(status, tr, old_db, new_path, details, mode=''):
+        def conflict(status, track, old_db, new_path, details, mode=''):
             return {
-                'status': status, 'loc_id': tr.get('loc_id'), 'lib_id': tr.get('lib_id'),
+                'status': status, 'loc_id': track.get('loc_id'), 'lib_id': track.get('lib_id'),
                 'old_path': old_db, 'new_path': new_path or '',
-                'title': tr.get('title') or '', 'artist': tr.get('artist') or '',
+                'title': track.get('title') or '', 'artist': track.get('artist') or '',
                 'details': details, 'mode': mode,
             }
 
-        def make_update_or_conflict(tr, cand_os, mode, entry, h, info, warning=''):
-            old_db = tr['location']
+        def make_update_or_conflict(track, cand_os, mode, entry, h, info, warning=''):
+            old_db = track['location']
             new_db = mx.to_db_path(cand_os)
             taken = live_locs.get(mx.norm_key(new_db))
-            if taken and taken['loc_id'] != tr['loc_id']:
-                return conflict('conflict_path_taken', tr, old_db, new_db, [
-                    f"новый путь уже занят в базе другим треком: library.id={taken.get('lib_id')}, "
-                    f"«{taken.get('artist') or ''} — {taken.get('title') or ''}»",
-                    'возможно, Mixxx уже импортировал новый файл как отдельный трек; нужно ручное слияние',
+            if taken and taken['loc_id'] != track['loc_id']:
+                return conflict('conflict_path_taken', track, old_db, new_db, [
+                    tr('the new path is already taken in the database by another track: '
+                       'library.id={lib_id}, “{artist} — {title}”',
+                       lib_id=taken.get('lib_id'), artist=taken.get('artist') or '',
+                       title=taken.get('title') or ''),
+                    tr('Mixxx may have already imported the new file as a separate track; a manual '
+                       'merge is needed'),
                 ], mode)
             path_changed = (old_db != new_db)
-            meta_updates, meta_changes = compute_meta_updates(info, tr)
+            meta_updates, meta_changes = compute_meta_updates(info, track)
             if not path_changed and not meta_updates:
                 return None
             old_os = mx.from_db_path(old_db)
@@ -431,13 +453,13 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
             if warning:
                 warnings.append(warning)
             if old_exists and mx.norm_key(old_os) != mx.norm_key(cand_os):
-                warnings.append('старый файл ещё существует в рабочей папке')
+                warnings.append(tr('the old file still exists in the working folder'))
             return {
                 'status': 'update' if path_changed else 'metadata', 'mode': mode,
-                'loc_id': tr['loc_id'], 'lib_id': tr.get('lib_id'),
+                'loc_id': track['loc_id'], 'lib_id': track.get('lib_id'),
                 'old_path': old_db, 'new_path': new_db,
                 'old_path_os': old_os, 'new_path_os': cand_os, 'filesize': size,
-                'title': tr.get('title') or '', 'artist': tr.get('artist') or '',
+                'title': track.get('title') or '', 'artist': track.get('artist') or '',
                 'meta_updates': meta_updates, 'meta_changes': meta_changes,
                 'audio_md5': h, 'old_exists': old_exists, 'warnings': warnings,
                 'entry': {k: entry.get(k) for k in ('old_path', 'new_path', 'old_basename', 'new_basename',
@@ -446,7 +468,7 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
             }
 
         def find_scan_candidates(entries, old_key):
-            """Поиск по всей библиотеке: файлы, чей audio_md5 совпал с записью журнала."""
+            """Whole-library search: files whose audio_md5 matches a log entry."""
             matches = []
             seen = set()
             by_size = get_files_by_size()
@@ -471,7 +493,7 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                     matches.append((p, e, h, info, err))
             return matches
 
-        # ---- проход по трекам: сначала точные совпадения, затем перенос/поиск ----
+        # ---- walk over the tracks: exact matches first, then move/search ----
         claimed_targets = {}
 
         def claim_item(it):
@@ -488,33 +510,35 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                     un.append(c)
             return un, cl
 
-        def add_conflict_claimed(tr, old_db, cl, mode):
+        def add_conflict_claimed(track, old_db, cl, mode):
             parts = []
             for c, owner in cl:
-                parts.append(f"{c[0]}: уже сопоставлен с другим треком базы loc.id={owner}")
-            items.append(conflict('conflict_path_claimed', tr, old_db, '', parts, mode))
+                parts.append(tr('{value}: already matched to another database track loc.id={owner}',
+                                value=c[0], owner=owner))
+            items.append(conflict('conflict_path_claimed', track, old_db, '', parts, mode))
 
         pending = []
-        for tr in tracks:
-            if tr['loc_id'] in deleted_loc_ids:
+        for track in tracks:
+            if track['loc_id'] in deleted_loc_ids:
                 continue
-            old_db = tr['location']
+            old_db = track['location']
             old_os = mx.from_db_path(old_db)
             old_exists = os.path.isfile(old_os)
             exact = resolve_exact(old_db)
             if not exact:
-                pending.append(tr)
+                pending.append(track)
                 continue
             exact_path, entry = exact
             cand_os = mx.from_db_path(exact_path)
             h, info, err = get_hash_info(cand_os)
             if h is None:
-                items.append(conflict('conflict_read_error', tr, old_db, mx.to_db_path(cand_os),
-                                      [f'не удалось прочитать новый файл: {err}'], 'exact'))
+                items.append(conflict('conflict_read_error', track, old_db, mx.to_db_path(cand_os),
+                                      [tr('could not read the new file: {err}', err=err)], 'exact'))
                 continue
             warning = ''
             if entry.get('audio_md5') and entry['audio_md5'].lower() != h.lower():
-                warning = 'audio_md5 файла не совпал с журналом (файл изменён после стандартизации)'
+                warning = tr('the file audio_md5 does not match the log (the file changed after '
+                             'standardization)')
             new_db_exact = mx.to_db_path(cand_os)
             if old_db == new_db_exact:
                 mode = 'metadata_only'
@@ -522,19 +546,19 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                 mode = 'case_only'
             else:
                 mode = 'exact'
-            res = make_update_or_conflict(tr, cand_os, mode, entry, h, info, warning)
+            res = make_update_or_conflict(track, cand_os, mode, entry, h, info, warning)
             if res:
                 items.append(res)
                 claim_item(res)
 
-        for tr in pending:
-            old_db = tr['location']
+        for track in pending:
+            old_db = track['location']
             old_os = mx.from_db_path(old_db)
             old_exists = os.path.isfile(old_os)
             old_key = mx.norm_key(old_db)
             entries = by_old_base.get(mx.path_basename(old_db).lower()) or []
 
-            # ---- перенос из временной папки: та же папка из базы + новое имя + audio_md5 ----
+            # ---- moved from a temporary folder: same database folder + new name + audio_md5 ----
             candidates = []
             mismatch_details = []
             seen_cand = set()
@@ -551,30 +575,31 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                 seen_cand.add(ck)
                 h, info, err = get_hash_info(cand_os)
                 if h is None:
-                    mismatch_details.append(f"{cand_os}: не читается ({err})")
+                    mismatch_details.append(tr('{cand_os}: cannot be read ({err})', cand_os=cand_os, err=err))
                     continue
                 if e.get('audio_md5') and e['audio_md5'].lower() != h.lower():
                     mismatch_details.append(
-                        f"{cand_os}: audio_md5 не совпал (журнал {e['audio_md5'][:8]}…, файл {h[:8]}…); "
-                        f"файл с таким именем есть, но это другой звук")
+                        tr('{cand_os}: audio_md5 mismatch (log {value}…, file {value2}…); a file '
+                           'with this name exists but its audio is different',
+                           cand_os=cand_os, value=e['audio_md5'][:8], value2=h[:8]))
                     continue
                 candidates.append((cand_os, e, h, info))
 
-            un, cl = split_claimed(candidates, tr['loc_id'])
+            un, cl = split_claimed(candidates, track['loc_id'])
             if len(un) == 1:
                 cand_os, e, h, info = un[0]
-                res = make_update_or_conflict(tr, cand_os, 'same_dir', e, h, info)
+                res = make_update_or_conflict(track, cand_os, 'same_dir', e, h, info)
                 if res:
                     items.append(res)
                     claim_item(res)
                 continue
             if len(un) > 1:
-                items.append(conflict('conflict_ambiguous', tr, old_db, '', [
-                    'найдено несколько подходящих файлов-кандидатов:',
-                ] + [f'  {c[0]} (журнал: {c[1].get("old_path")})' for c in un], 'same_dir'))
+                items.append(conflict('conflict_ambiguous', track, old_db, '', [
+                    tr('several matching candidate files found:'),
+                ] + [tr('  {value} (log: {old_path})', value=c[0], old_path=c[1].get('old_path')) for c in un], 'same_dir'))
                 continue
 
-            # ---- запасной поиск по всей библиотеке ----
+            # ---- fallback search over the whole library ----
             scan_un, scan_cl = [], []
             if scan_library and entries:
                 scan_matches = find_scan_candidates(entries, old_key)
@@ -582,31 +607,32 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                 for p, e, h, info, err in scan_matches:
                     uniq.setdefault(mx.norm_key(p), (p, e, h, info, err))
                 scan_matches = list(uniq.values())
-                scan_un, scan_cl = split_claimed(scan_matches, tr['loc_id'])
+                scan_un, scan_cl = split_claimed(scan_matches, track['loc_id'])
                 if len(scan_un) == 1:
                     cand_os, e, h, info, err = scan_un[0]
-                    res = make_update_or_conflict(tr, cand_os, 'other_dir', e, h, info)
+                    res = make_update_or_conflict(track, cand_os, 'other_dir', e, h, info)
                     if res:
                         items.append(res)
                         claim_item(res)
                     continue
                 if len(scan_un) > 1:
-                    items.append(conflict('conflict_ambiguous', tr, old_db, '', [
-                        'по audio_md5 найдено несколько файлов в библиотеке:',
+                    items.append(conflict('conflict_ambiguous', track, old_db, '', [
+                        tr('several library files match by audio_md5:'),
                     ] + [f'  {m[0]}' for m in scan_un], 'other_dir'))
                     continue
 
             if cl or scan_cl:
-                add_conflict_claimed(tr, old_db, scan_cl or cl, 'other_dir' if scan_cl else 'same_dir')
+                add_conflict_claimed(track, old_db, scan_cl or cl, 'other_dir' if scan_cl else 'same_dir')
                 continue
 
             if mismatch_details:
-                items.append(conflict('conflict_hash', tr, old_db, '', [
-                    'в папке из базы есть файл с ожидаемым именем, но проверка не прошла:',
+                items.append(conflict('conflict_hash', track, old_db, '', [
+                    tr('the folder from the database has a file with the expected name, but it '
+                       'failed the check:'),
                 ] + ['  ' + x for x in mismatch_details], 'same_dir'))
                 continue
 
-            # ---- не найдено (только если это действительно похоже на наш трек) ----
+            # ---- not found (only if this really looks like our track) ----
             if entries and (not old_exists or any(mx.norm_key(e['old_path']) == old_key for e in entries)):
                 details = []
                 old_dir_os = os.path.dirname(old_os)
@@ -614,13 +640,15 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
                     nb = e.get('new_basename') or mx.path_basename(e.get('new_path') or '')
                     exp = os.path.join(old_dir_os, nb)
                     lp = e.get('new_path') or ''
-                    details.append(f"журнал: {e.get('old_path')} -> {lp}")
-                    details.append(f"  в рабочей папке ожидался: {exp} — {'есть' if os.path.isfile(exp) else 'нет'}")
+                    details.append(tr('log: {old_path} -> {lp}', old_path=e.get('old_path'), lp=lp))
+                    details.append(tr('  expected in the working folder: {exp} (exists: {isfile})',
+                                      exp=exp, isfile=tr('available') if os.path.isfile(exp) else tr('no')))
                     if lp and not os.path.isfile(mx.from_db_path(lp)):
-                        details.append('  (файла по пути из журнала уже нет — возможно, он ещё не скопирован в рабочую папку)')
-                items.append(conflict('not_found', tr, old_db, '', details, 'same_dir'))
+                        details.append(tr('  (the file is no longer at the path from the log; it '
+                                          'may not have been copied to the working folder yet)'))
+                items.append(conflict('not_found', track, old_db, '', details, 'same_dir'))
 
-        # ---- два трека в один новый путь ----
+        # ---- two tracks for one new path ----
         groups = {}
         for it in items:
             if it.get('status') in ('update', 'metadata'):
@@ -629,10 +657,10 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
             if len(lst) > 1:
                 for it in lst:
                     it['status'] = 'conflict_duplicate_target'
-                    it['details'] = ['несколько треков базы претендуют на один новый путь: ' +
+                    it['details'] = [tr('several database tracks claim the same new path: ') +
                                      '; '.join(f"id={x['loc_id']} ({x['old_path']})" for x in lst)]
 
-        # порядок: удаления, обновления, конфликты, не найдено
+        # order: deletions, updates, conflicts, not found
         order = {'delete_merged': 0, 'delete_auto_duplicate': 0, 'update': 1, 'metadata': 2, 'not_found': 5}
         items.sort(key=lambda x: order.get(x.get('status'), 3))
 
@@ -643,37 +671,42 @@ def build_plan(db_path=None, log_path=None, scan_library=True):
         db.close()
 
 
-# --------------------------------------------------------------------------- отчёт
+# --------------------------------------------------------------------------- report
 
 
 STATUS_LABEL = {
-    'delete_merged': 'УДАЛИТЬ ЗАПИСЬ (СЛИЯНИЕ)',
-    'delete_auto_duplicate': 'УДАЛИТЬ ДУБЛИКАТ, СОЗДАННЫЙ MIXXX',
-    'update': 'ОБНОВИТЬ ПУТЬ',
-    'metadata': 'ОБНОВИТЬ МЕТАДАННЫЕ',
-    'conflict_path_taken': 'КОНФЛИКТ: путь занят в базе',
-    'conflict_hash': 'КОНФЛИКТ: файл не совпал по звуку',
-    'conflict_ambiguous': 'КОНФЛИКТ: несколько кандидатов',
-    'conflict_duplicate_target': 'КОНФЛИКТ: два трека в один путь',
-    'conflict_path_claimed': 'КОНФЛИКТ: файл уже сопоставлен с другим треком',
-    'conflict_read_error': 'ОШИБКА ЧТЕНИЯ НОВОГО ФАЙЛА',
-    'conflict_merge_not_found': 'КОНФЛИКТ: запись для слияния не найдена',
-    'conflict_merge_has_user_data': 'КОНФЛИКТ: запись содержит пользовательские данные (не удалить)',
-    'not_found': 'НЕ НАЙДЕНО',
+    'delete_merged': N_('DELETE RECORD (MERGE)'),
+    'delete_auto_duplicate': N_('DELETE DUPLICATE CREATED BY MIXXX'),
+    'update': N_('UPDATE PATH'),
+    'metadata': N_('UPDATE METADATA'),
+    'conflict_path_taken': N_('CONFLICT: path taken in the database'),
+    'conflict_hash': N_('CONFLICT: file audio does not match'),
+    'conflict_ambiguous': N_('CONFLICT: several candidates'),
+    'conflict_duplicate_target': N_('CONFLICT: two tracks for one path'),
+    'conflict_path_claimed': N_('CONFLICT: file already matched to another track'),
+    'conflict_read_error': N_('NEW FILE READ ERROR'),
+    'conflict_merge_not_found': N_('CONFLICT: record to merge not found'),
+    'conflict_merge_has_user_data': N_('CONFLICT: record contains user data (not deleted)'),
+    'not_found': N_('NOT FOUND'),
 }
 
 MODE_LABEL = {
-    'exact': 'точный путь из журнала',
-    'metadata_only': 'имя не менялось',
-    'case_only': 'смена регистра имени',
-    'same_dir': 'та же папка + audio_md5',
-    'other_dir': 'поиск по библиотеке + audio_md5',
+    'exact': N_('exact path from the log'),
+    'metadata_only': N_('name unchanged'),
+    'case_only': N_('name case change'),
+    'same_dir': N_('same folder + audio_md5'),
+    'other_dir': N_('library search + audio_md5'),
 }
+
+
+def integrity_text(value):
+    """Database check result for display."""
+    return tr('not required') if value == NOT_REQUIRED else (value or '')
 
 
 def format_item(it, with_details=True):
     st = it.get('status', '')
-    label = STATUS_LABEL.get(st, st)
+    label = tr(STATUS_LABEL.get(st, st))
     title = ''
     if it.get('artist') or it.get('title'):
         title = f" — {it.get('artist') or ''} — {it.get('title') or ''}".rstrip(' —')
@@ -681,27 +714,34 @@ def format_item(it, with_details=True):
     if st == 'delete_merged':
         c = it.get('counts') or {}
         lines.append(f"[{label}] library.id={it.get('lib_id')} loc.id={it.get('loc_id')}{title}")
-        lines.append(f"    удалить запись и освободить путь: {it.get('old_path')}")
-        lines.append(f"    файл-победитель остаётся здесь: {it.get('merged_into')}")
-        lines.append(f"    метки: {c.get('cues', 0)}, плейлисты: {c.get('playlists', 0)}, "
-                     f"крейты: {c.get('crates', 0)}, анализ: {c.get('analysis', 0)}")
+        lines.append(tr('    delete the record and free the path: {old_path}', old_path=it.get('old_path')))
+        lines.append(tr('    the winning file stays here: {merged_into}', merged_into=it.get('merged_into')))
+        lines.append(tr('    cues: {cues}, playlists: {playlists}, crates: {crates}, analysis: '
+                        '{analysis}',
+                        cues=c.get('cues', 0), playlists=c.get('playlists', 0), crates=c.get('crates', 0),
+                        analysis=c.get('analysis', 0)))
     elif st == 'delete_auto_duplicate':
         c = it.get('counts') or {}
         lines.append(f"[{label}] library.id={it.get('lib_id')} loc.id={it.get('loc_id')}{title}")
-        lines.append(f"    удалить пустой дубликат и освободить путь: {it.get('old_path')}")
-        lines.append(f"    путь перейдёт к старой записи loc.id={it.get('keep_loc_id')} "
-                     f"(library.id={it.get('keep_lib_id')}): {it.get('target_path')}")
-        lines.append(f"    у дубликата: метки {c.get('cues', 0)}, плейлисты {c.get('playlists', 0)}, "
-                     f"крейты {c.get('crates', 0)}, анализ {c.get('analysis', 0)}")
+        lines.append(tr('    delete the empty duplicate and free the path: {old_path}',
+                        old_path=it.get('old_path')))
+        lines.append(tr('    the path goes to the old record loc.id={keep_loc_id} '
+                        '(library.id={keep_lib_id}): {target_path}',
+                        keep_loc_id=it.get('keep_loc_id'), keep_lib_id=it.get('keep_lib_id'),
+                        target_path=it.get('target_path')))
+        lines.append(tr('    the duplicate has: cues {cues}, playlists {playlists}, crates '
+                        '{crates}, analysis {analysis}',
+                        cues=c.get('cues', 0), playlists=c.get('playlists', 0), crates=c.get('crates', 0),
+                        analysis=c.get('analysis', 0)))
     elif st in ('update', 'metadata'):
-        lines.append(f"[{label}: {MODE_LABEL.get(it.get('mode'), it.get('mode'))}] loc.id={it.get('loc_id')}{title}")
+        lines.append(f"[{label}: {tr(MODE_LABEL.get(it.get('mode'), str(it.get('mode'))))}] loc.id={it.get('loc_id')}{title}")
         if it.get('old_path') != it.get('new_path'):
-            lines.append(f"    было:  {it.get('old_path')}")
-            lines.append(f"    стало: {it.get('new_path')}")
+            lines.append(tr('    was:  {old_path}', old_path=it.get('old_path')))
+            lines.append(tr('    now:  {new_path}', new_path=it.get('new_path')))
         else:
-            lines.append(f"    путь:  {it.get('old_path')}")
+            lines.append(tr('    path: {old_path}', old_path=it.get('old_path')))
         if it.get('filesize') is not None:
-            lines.append(f"    размер: {it.get('filesize')} байт")
+            lines.append(tr('    size: {filesize} bytes', filesize=it.get('filesize')))
         for ch in it.get('meta_changes') or []:
             lines.append(f"    {ch[0]}: {ch[1]!r} -> {ch[2]!r}")
         for w in it.get('warnings') or []:
@@ -709,9 +749,9 @@ def format_item(it, with_details=True):
     else:
         lines.append(f"[{label}] loc.id={it.get('loc_id')}{title}")
         if it.get('old_path'):
-            lines.append(f"    старый путь: {it.get('old_path')}")
+            lines.append(tr('    old path: {old_path}', old_path=it.get('old_path')))
         if it.get('new_path'):
-            lines.append(f"    новый путь:  {it.get('new_path')}")
+            lines.append(tr('    new path: {new_path}', new_path=it.get('new_path')))
     if with_details:
         for d in it.get('details') or []:
             lines.append(f"    {d}")
@@ -721,12 +761,13 @@ def format_item(it, with_details=True):
 def format_plan(plan, with_details=True):
     items = plan.get('items') or []
     lines = []
-    lines.append(f"База Mixxx:  {plan.get('db_path')}")
-    lines.append(f"Журнал:      {plan.get('log_path')}")
-    lines.append(f"Записей в журнале: переименований {plan.get('renames_count', 0)}, слияний {plan.get('merges_count', 0)}")
+    lines.append(tr('Mixxx database: {db_path}', db_path=plan.get('db_path')))
+    lines.append(tr('Rename log:     {log_path}', log_path=plan.get('log_path')))
+    lines.append(tr('Log entries: renames {renames_count}, merges {merges_count}',
+                    renames_count=plan.get('renames_count', 0), merges_count=plan.get('merges_count', 0)))
     lines.append('')
     if not items:
-        lines.append('Изменений и конфликтов нет.')
+        lines.append(tr('No changes and no conflicts.'))
         return '\n'.join(lines)
     cur_group = None
     for it in items:
@@ -736,16 +777,19 @@ def format_plan(plan, with_details=True):
                                                                                        'delete_auto_duplicate') else 'other'))
         if grp != cur_group:
             cur_group = grp
-            lines.append('=== ' + {'change': 'ИЗМЕНЕНИЯ', 'conflict': 'КОНФЛИКТЫ',
-                                   'not_found': 'НЕ НАЙДЕНО', 'other': 'ПРОЧЕЕ'}.get(grp, grp) + ' ===')
+            lines.append('=== ' + {'change': tr('CHANGES'), 'conflict': tr('CONFLICTS'),
+                                   'not_found': tr('NOT FOUND'), 'other': tr('OTHER')}.get(grp, grp) + ' ===')
         lines.extend(format_item(it, with_details=with_details))
         lines.append('')
     counts = plan_counts(plan)
     lines.append('—' * 40)
-    lines.append(f"К обновлению путей: {counts['update']}; только метаданные: {counts['metadata']}; "
-                 f"удалить записей (слияние): {counts['delete_merged']}; "
-                 f"удалить дубликатов Mixxx: {counts['delete_auto_duplicate']}; "
-                 f"конфликтов: {counts['conflicts']}; не найдено: {counts['not_found']}")
+    lines.append(tr('Paths to update: {update}; metadata only: {metadata}; records to delete '
+                    '(merge): {delete_merged}; Mixxx duplicates to delete: '
+                    '{delete_auto_duplicate}; conflicts: {conflicts}; not found: {not_found}',
+                    update=counts['update'], metadata=counts['metadata'],
+                    delete_merged=counts['delete_merged'],
+                    delete_auto_duplicate=counts['delete_auto_duplicate'], conflicts=counts['conflicts'],
+                    not_found=counts['not_found']))
     return '\n'.join(lines)
 
 
@@ -763,11 +807,11 @@ def plan_counts(plan):
     return c
 
 
-# --------------------------------------------------------------------------- применение
+# --------------------------------------------------------------------------- applying
 
 
 def backup_path_for(backup_dir, ts=None):
-    """Путь для бэкапа базы: mixxxdb_<дата>_<время>.sqlite (не перезаписывает существующий)."""
+    """Database backup path: mixxxdb_<date>_<time>.sqlite (never overwrites an existing one)."""
     backup_dir = os.path.abspath(backup_dir or mx.default_db_backup_dir())
     ts = ts or time.strftime('%Y%m%d_%H%M%S')
     base = os.path.join(backup_dir, f'mixxxdb_{ts}')
@@ -785,9 +829,10 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
     c = plan_counts(plan)
     if c['update'] + c['metadata'] + c['delete_merged'] + c['delete_auto_duplicate'] == 0:
         return {'applied': 0, 'metadata_only': 0, 'deleted': 0, 'moved_old': [], 'warnings': [],
-                'backup': '', 'report': '', 'integrity': 'не требовалось'}
+                'backup': '', 'report': '', 'integrity': NOT_REQUIRED}
     if mx.is_mixxx_running() is not False:
-        raise RuntimeError('Mixxx запущен (или состояние не определено). Закройте Mixxx и повторите обновление базы.')
+        raise RuntimeError(tr('Mixxx is running (or its state is unknown). Close Mixxx and repeat '
+                              'the database update.'))
 
     db_path = plan['db_path']
     backup_dir = os.path.abspath(backup_dir or mx.default_db_backup_dir())
@@ -798,7 +843,7 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
     if report_stamp.startswith('mixxxdb_'):
         report_stamp = report_stamp[len('mixxxdb_'):]
     mx.sqlite_backup(db_path, backup_file)
-    log(f'Бэкап базы: {backup_file}')
+    log(tr('Database backup: {backup_file}', backup_file=backup_file))
 
     deletions = [it for it in plan['items']
                  if it.get('status') in ('delete_merged', 'delete_auto_duplicate')]
@@ -812,26 +857,29 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
         con.execute('PRAGMA foreign_keys=OFF')
         con.execute('BEGIN IMMEDIATE')
 
-        # ---- удаление треков, проигравших при слиянии ----
+        # ---- delete the tracks that lost a merge ----
         for it in deletions:
             cur = con.execute("SELECT id, location FROM track_locations WHERE id=?", (it['loc_id'],)).fetchone()
             if not cur:
-                result['warnings'].append(f"удаление: запись loc.id={it['loc_id']} уже отсутствует")
+                result['warnings'].append(tr('deletion: record loc.id={loc_id} no longer exists',
+                                             loc_id=it['loc_id']))
                 continue
             # Revalidate all user data under BEGIN IMMEDIATE. Never trust the
             # preview snapshot for destructive operations.
             safe_to_delete, reason = can_delete_track_now(con, it)
             if not safe_to_delete:
                 result['warnings'].append(
-                    f"пропуск id={it['loc_id']}: удаление отменено — {reason}"
+                    tr('skipped id={loc_id}: deletion cancelled: {reason}', loc_id=it['loc_id'], reason=reason)
                 )
                 continue
             info = mx.delete_track_rows(con, it['loc_id'])
             result['deleted'] += 1
-            log(f"[УДАЛЕНО] loc.id={it['loc_id']} ({it.get('artist', '')} — {it.get('title', '')}); "
-                f"метки={info['cues']}, плейлисты={info['playlists']}, крейты={info['crates']}")
+            log(tr('[DELETED] loc.id={loc_id} ({artist} — {title}); cues={cues}, '
+                   'playlists={playlists}, crates={crates}',
+                   loc_id=it['loc_id'], artist=it.get('artist', ''), title=it.get('title', ''),
+                   cues=info['cues'], playlists=info['playlists'], crates=info['crates']))
 
-        # ---- проверка и обновление путей/метаданных ----
+        # ---- check and update paths/metadata ----
         cur_locs = {}
         for r in con.execute("SELECT id, location FROM track_locations"):
             cur_locs[mx.norm_key(r['location'])] = r['id']
@@ -840,18 +888,24 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
         for it in updates:
             new_os = it['new_path_os']
             if not os.path.isfile(new_os):
-                result['warnings'].append(f"пропуск id={it['loc_id']}: нового файла нет на месте: {new_os}")
+                result['warnings'].append(tr('skipped id={loc_id}: the new file is not in place: '
+                                             '{new_os}',
+                                             loc_id=it['loc_id'], new_os=new_os))
                 continue
             row = con.execute("SELECT id, location FROM track_locations WHERE id=?", (it['loc_id'],)).fetchone()
             if not row:
-                result['warnings'].append(f"пропуск id={it['loc_id']}: строка track_locations уже отсутствует")
+                result['warnings'].append(tr('skipped id={loc_id}: the track_locations row no '
+                                             'longer exists',
+                                             loc_id=it['loc_id']))
                 continue
             new_db = it['new_path']
             new_key = mx.norm_key(new_db)
             old_key = mx.norm_key(it['old_path'])
             taken_id = cur_locs.get(new_key)
             if taken_id is not None and taken_id != it['loc_id']:
-                result['warnings'].append(f"пропуск id={it['loc_id']}: новый путь уже занят id={taken_id}: {new_db}")
+                result['warnings'].append(tr('skipped id={loc_id}: the new path is already taken '
+                                             'by id={taken_id}: {new_db}',
+                                             loc_id=it['loc_id'], taken_id=taken_id, new_db=new_db))
                 continue
             filesize = it.get('filesize')
             if filesize is None:
@@ -880,15 +934,16 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
                 result['applied'] += 1
             else:
                 result['metadata_only'] += 1
-            log(f"[ОБНОВЛЕНО] id={it['loc_id']}: {it['old_path']} -> {new_db}"
-                + (f" | метаданные: {', '.join(meta.keys())}" if meta else ''))
+            log(tr('[UPDATED] id={loc_id}: {old_path} -> {new_db}',
+                   loc_id=it['loc_id'], old_path=it['old_path'], new_db=new_db)
+                + (tr(' | metadata: {items}', items=', '.join(meta.keys())) if meta else ''))
 
         con.commit()
         try:
             ic = con.execute('PRAGMA integrity_check').fetchone()
-            result['integrity'] = ic[0] if ic else 'нет ответа'
+            result['integrity'] = ic[0] if ic else tr('no response')
         except Exception as ex:
-            result['integrity'] = f'ошибка проверки: {ex}'
+            result['integrity'] = tr('check error: {ex}', ex=ex)
     except Exception:
         try:
             con.rollback()
@@ -898,19 +953,21 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
     finally:
         con.close()
 
-    if result['integrity'] not in ('ok', 'не требовалось'):
+    if result['integrity'] not in ('ok', NOT_REQUIRED):
         result['warnings'].append(f"PRAGMA integrity_check: {result['integrity']}")
 
-    # ---- перемещение старых дубликатов (после успешного коммита) ----
+    # ---- move old duplicates (after a successful commit) ----
     if move_old and applied_items:
-        # актуальные ссылки в базе
+        # current references in the database
         try:
             check_con = sqlite3.connect(db_path)
             refs = {mx.norm_key(r[0]) for r in check_con.execute("SELECT location FROM track_locations")}
             check_con.close()
         except Exception as ex:
             refs = set()
-            result['warnings'].append(f'не удалось перечитать ссылки базы для перемещения старых файлов: {ex}')
+            result['warnings'].append(tr('could not re-read database references for moving old '
+                                         'files: {ex}',
+                                         ex=ex))
         for it in applied_items:
             old_os = it['old_path_os']
             new_os = it['new_path_os']
@@ -920,65 +977,74 @@ def apply_plan(plan, move_old=False, backup_dir=None, old_dupes_dir=None, log=No
             if not os.path.isfile(old_os):
                 continue
             if old_key in refs:
-                result['warnings'].append(f"старый файл не перемещён — на него ещё ссылается база: {old_os}")
+                result['warnings'].append(tr('old file not moved, the database still refers to it: '
+                                             '{old_os}',
+                                             old_os=old_os))
                 continue
             try:
                 h_old, _ = mx.audio_md5_file(old_os)
                 h_new, _ = mx.audio_md5_file(new_os)
             except Exception as ex:
-                result['warnings'].append(f"старый файл не перемещён — не удалось проверить звук: {old_os}: {ex}")
+                result['warnings'].append(tr('old file not moved, its audio could not be checked: '
+                                             '{old_os}: {ex}',
+                                             old_os=old_os, ex=ex))
                 continue
             if h_old.lower() != h_new.lower():
-                result['warnings'].append(f"старый файл не перемещён — звук отличается от нового: {old_os}")
+                result['warnings'].append(tr('old file not moved, its audio differs from the new '
+                                             'one: {old_os}',
+                                             old_os=old_os))
                 continue
             try:
                 dst = mx.move_file_to_folder(old_os, old_dupes_dir)
                 result['moved_old'].append((old_os, dst))
-                log(f"[ПЕРЕНЕСЁН СТАРЫЙ ФАЙЛ] {old_os} -> {dst}")
+                log(tr('[OLD FILE MOVED] {old_os} -> {dst}', old_os=old_os, dst=dst))
             except Exception as ex:
-                result['warnings'].append(f"не удалось перенести старый файл {old_os}: {ex}")
+                result['warnings'].append(tr('could not move the old file {old_os}: {ex}', old_os=old_os, ex=ex))
 
-    # ---- отчёт в папку бэкапа ----
+    # ---- report in the backup folder ----
     try:
         report_path = os.path.join(backup_dir, f'update_report_{report_stamp}.txt')
-        lines = [f'Обновление путей Mixxx — {time.strftime("%d.%m.%Y %H:%M:%S")}',
-                 f'База: {db_path}', f'Журнал: {plan.get("log_path")}', f'Бэкап базы: {backup_file}',
-                 f'Обновлено путей: {result["applied"]}; только метаданные: {result["metadata_only"]}; '
-                 f'удалено записей (слияние/дубликаты Mixxx): {result["deleted"]}; '
-                 f'integrity_check: {result["integrity"]}', '']
+        lines = [tr('Mixxx path update: {time}', time=time.strftime('%d.%m.%Y %H:%M:%S')),
+                 tr('Database: {db_path}', db_path=db_path), tr('Log: {log_path}', log_path=plan.get('log_path')), tr('Database backup: '
+                                                                           '{backup_file}',
+                                                                           backup_file=backup_file),
+                 tr('Paths updated: {applied}; metadata only: {metadata_only}; records deleted '
+                    '(merge/Mixxx duplicates): {deleted}; integrity_check: {integrity}',
+                    applied=result['applied'], metadata_only=result['metadata_only'],
+                    deleted=result['deleted'], integrity=integrity_text(result['integrity'])), '']
         if result['moved_old']:
-            lines.append('=== ПЕРЕНЕСЁННЫЕ СТАРЫЕ ФАЙЛЫ ===')
+            lines.append(tr('=== OLD FILES MOVED ==='))
             for a, b in result['moved_old']:
                 lines.append(f'{a} -> {b}')
             lines.append('')
         if result['warnings']:
-            lines.append('=== ПРЕДУПРЕЖДЕНИЯ ===')
+            lines.append(tr('=== WARNINGS ==='))
             lines.extend(result['warnings'])
         with open(report_path, 'w', encoding='utf-8-sig') as f:
             f.write('\n'.join(lines))
         result['report'] = report_path
     except Exception as ex:
-        result['warnings'].append(f'не удалось записать отчёт: {ex}')
+        result['warnings'].append(tr('could not write the report: {ex}', ex=ex))
     return result
 
 
 def format_apply_result(res):
     lines = []
-    lines.append('=== РЕЗУЛЬТАТ ===')
-    lines.append(f"Обновлено путей: {res['applied']}")
-    lines.append(f"Только метаданные: {res['metadata_only']}")
-    lines.append(f"Удалено записей (слияние/дубликаты Mixxx): {res['deleted']}")
-    lines.append(f"Integrity check: {res.get('integrity', '')}")
+    lines.append(tr('=== RESULT ==='))
+    lines.append(tr('Paths updated: {applied}', applied=res['applied']))
+    lines.append(tr('Metadata only: {metadata_only}', metadata_only=res['metadata_only']))
+    lines.append(tr('Records deleted (merge/Mixxx duplicates): {deleted}', deleted=res['deleted']))
+    lines.append(f"Integrity check: {integrity_text(res.get('integrity'))}")
     if res.get('backup'):
-        lines.append(f"Бэкап базы: {res['backup']}")
+        lines.append(tr('Database backup: {backup}', backup=res['backup']))
     if res.get('report'):
-        lines.append(f"Отчёт: {res['report']}")
+        lines.append(tr('Report: {report}', report=res['report']))
     if res.get('moved_old'):
-        lines.append('Перенесены старые файлы:')
+        lines.append(tr('Old files moved:'))
         for a, b in res['moved_old']:
             lines.append(f'  {a} -> {b}')
     if res.get('warnings'):
-        lines.append('Предупреждения:')
+        lines.append(tr('Warnings:'))
         for w in res['warnings']:
             lines.append(f'  {w}')
     return '\n'.join(lines)
