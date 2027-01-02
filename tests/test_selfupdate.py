@@ -347,6 +347,31 @@ class UpdaterCliTests(unittest.TestCase):
             code = su.run_updater_cli(['--target', 'does_not_exist.exe', '--new', 'new.exe', '--sha256', 'ab' * 32])
             self.assertEqual(code, 1)
 
+    def test_run_updater_cli_help_with_cp1252_stdout(self):
+        # Windowed-сборка + перенаправленный вывод: stdout в cp1252 не умеет
+        # русский текст (--help падал с UnicodeEncodeError). Должен помочь
+        # без исключения и вернуть код 0 через SystemExit.
+        out_buf = io.BytesIO()
+        err_buf = io.BytesIO()
+        out_stream = io.TextIOWrapper(out_buf, encoding='cp1252', errors='strict')
+        err_stream = io.TextIOWrapper(err_buf, encoding='cp1252', errors='strict')
+        with mock.patch.object(sys, 'stdout', out_stream), \
+                mock.patch.object(sys, 'stderr', err_stream):
+            with self.assertRaises(SystemExit) as cm:
+                su.run_updater_cli(['--help'])
+        self.assertEqual(cm.exception.code, 0)
+        out_stream.flush()
+        text = out_buf.getvalue().decode('utf-8')
+        self.assertIn('mp3std_updater', text)
+        self.assertIn('--target', text)
+
+    def test_run_updater_cli_help_with_none_streams(self):
+        with mock.patch.object(sys, 'stdout', None), \
+                mock.patch.object(sys, 'stderr', None):
+            with self.assertRaises(SystemExit) as cm:
+                su.run_updater_cli(['--help'])
+        self.assertEqual(cm.exception.code, 0)
+
 
 class SettingsGuardTests(unittest.TestCase):
     def test_should_check_respects_settings(self):
@@ -437,12 +462,18 @@ class CliUpdateTests(unittest.TestCase):
         from contextlib import redirect_stdout
         info = {'available': False, 'current': '1.2.0', 'latest': '',
                 'tag': '', 'html_url': '', 'assets': {}, 'error': ''}
-        with mock.patch.dict(os.environ, {'MP3STANDARDIZER_UPDATE_CHECK': '1'}), \
-             mock.patch.object(cli_mod.su, 'check_update', return_value=info) as m:
-            buf = io.StringIO()
-            with redirect_stdout(buf):
-                code = cli_mod.main(['doctor', '--json'])
-            m.assert_called_once()
+        with tempfile.TemporaryDirectory() as d:
+            # Изолируем update_state.json, чтобы не зависеть от реальных
+            # данных приложения и не писать в них.
+            state_path = os.path.join(d, 'update_state.json')
+            with mock.patch.dict(os.environ, {'MP3STANDARDIZER_UPDATE_CHECK': '1'}), \
+                 mock.patch.object(cli_mod.su, '_update_state_path', return_value=state_path), \
+                 mock.patch.object(cli_mod.su, 'check_update', return_value=info) as m:
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = cli_mod.main(['doctor', '--json'])
+                m.assert_called_once()
+                self.assertTrue(os.path.exists(state_path))
             self.assertEqual(code, cli_mod.EXIT_OK)
 
 
