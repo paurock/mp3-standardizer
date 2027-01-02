@@ -452,6 +452,34 @@ class MergeTests(LibraryCase):
         self.assert_healthy()
 
 
+class MoreCuesTests(LibraryCase):
+    """Both files of a conflict have cues; the one with more is kept automatically."""
+
+    def setUp(self):
+        super().setUp()
+        make_mp3(os.path.join(self.music, 'two.mp3'), 'Artist', 'song one', 2)  # the same name as one.mp3
+        self.sql('INSERT INTO cues (track_id, type, hotcue, position) VALUES (2, 1, 0, 100)')
+        self.sql('INSERT INTO PlaylistTracks (playlist_id, track_id, position) VALUES (1, 2, 1)')
+        self.sql('UPDATE library SET timesplayed=5 WHERE id=2')
+        self.standardize(prefer_cued=True)
+
+    def test_record_with_more_cues_takes_over_playlists_and_play_count(self):
+        self.assertEqual(sorted(os.listdir(self.music)), ['Artist - Song One.mp3', 'Artist - Song Three.mp3'])
+        self.heal()
+        self.assertEqual(self.sql('SELECT id FROM library ORDER BY id'), [(1,), (3,)])
+        self.assertEqual(self.sql('SELECT timesplayed FROM library WHERE id=1'), [(12,)])
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM cues WHERE track_id=1 AND type=1'), [(2,)])
+        self.assertEqual(self.sql('SELECT DISTINCT track_id FROM PlaylistTracks'), [(1,)])
+        self.assert_healthy()
+
+    def test_cues_added_to_the_deleted_file_later_are_not_lost(self):
+        self.sql('INSERT INTO cues (track_id, type, hotcue, position) VALUES (2, 1, 1, 200)')
+        diagnosis = heal.diagnose(self.db, self.log)
+        self.assertEqual(heal.counts(diagnosis)['database']['conflicts'], 1)
+        heal.heal(diagnosis)
+        self.assertEqual(self.sql('SELECT COUNT(*) FROM cues WHERE track_id=2 AND type=1'), [(2,)])
+
+
 class CommandTests(LibraryCase):
     def command(self, *args):
         out = io.StringIO()

@@ -171,7 +171,7 @@ class PipelineApp:
             opts, text=tr('Look up album / year / genre / cover in Deezer and iTunes'),
             variable=self.online_var).grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Checkbutton(
-            opts, text=tr('On a conflict, automatically keep the file that has Mixxx cues (the other one is deleted for good)'),
+            opts, text=tr('On a conflict, automatically keep the file with more Mixxx cues (the other one is deleted for good)'),
             variable=self.prefer_cued_var, command=self._save_preferences
         ).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Checkbutton(

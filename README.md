@@ -101,7 +101,7 @@ A file is marked **need review** when the year or album could not be determined,
 | Look up album / year / genre / cover | `--no-online` turns it off | |
 | Preview only | `--preview` | changes nothing |
 | Skip files that are already processed | `--reprocess` turns it off | by the rename log; on by default |
-| On a conflict, keep the file that has Mixxx cues | `--prefer-cued` | MP3 Standardizer only, off by default; the other file is deleted for good |
+| On a conflict, keep the file with more Mixxx cues | `--prefer-cued` | MP3 Standardizer only, off by default; the other file is deleted for good |
 
 ### No backups
 
@@ -122,12 +122,13 @@ If two files in one folder would get the same name, a comparison window opens:
 
 The command line keeps both files, or skips the file with `--on-conflict skip`.
 
-**Keeping the file with cues automatically.** With the option on, if only one of the two files has cues, that file is kept and no window opens. Details:
+**Keeping the file with more cues automatically.** With the option on, the file with more cues is kept, the other one is deleted, and no window opens. Details:
 
 - only cues you set count: hotcues, saved loops and jumps. Mixxx adds the main cue, intro and outro to analyzed tracks by itself, so those are ignored;
-- if both files or neither have cues, the usual window opens;
-- the window also opens if the file without cues has other data of yours: playlists, crates, rating, play history, a comment or a color;
-- during the database update the record of the deleted file is removed even if Mixxx has analyzed it, and the record with the cues gets its path. User data is checked again right before the deletion.
+- with the same number of cues (or none) the usual window opens;
+- the cues of the deleted file are dropped. Its playlists, crates and play count go to the kept track, and so do the rating, color and comment if the kept one has none;
+- the window also opens if both files have a different rating, color, comment or locked beatgrid;
+- if you add cues to the record of the deleted file before the database is updated, the record stays and is reported as a conflict.
 
 ---
 

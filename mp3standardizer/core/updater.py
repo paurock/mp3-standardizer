@@ -162,7 +162,7 @@ def can_delete_track_now(con, item):
     if item.get('counts') and item['counts'] != track_counts(con, current):
         return False, tr('has cues/playlists/crates/analysis')
     if item.get('keep_loc_id') is not None:
-        problems = duplicate_conflicts(con, _track_ids(con, item['keep_loc_id']), current)
+        problems = duplicate_conflicts(con, _track_ids(con, item['keep_loc_id']), current, item.get('fewer_cues'))
         return not problems, ', '.join(problems)
     if item.get('confirmed'):
         return True, ''
@@ -517,9 +517,11 @@ class _Planner:
                           and self.has_audio(winner_os, event))
         values = dict(merged_into=winner_path, counts=counts, entry=event, details=[
             tr('merge: the record will be deleted; file kept: {merged_into}', merged_into=winner_path)])
-        if winner and same_audio and winner.get('lib_id') is not None and track.get('lib_id') is not None \
-                and not duplicate_conflicts(self.con, winner, track):
-            values['keep_loc_id'] = winner['loc_id']
+        preferred = bool(event.get('cue_preference')) and event.get('loser_cues') is not None
+        fewer_cues = event['loser_cues'] if preferred else None
+        if winner and (same_audio or preferred) and winner.get('lib_id') is not None and track.get('lib_id') is not None \
+                and not duplicate_conflicts(self.con, winner, track, fewer_cues):
+            values.update(keep_loc_id=winner['loc_id'], fewer_cues=fewer_cues, same_audio=same_audio)
             moved = user_data_summary(self.con, track)
             if moved:
                 values['details'].append(tr('moved to the original record: {items}', items=', '.join(moved)))
@@ -671,8 +673,12 @@ def _cue_set(cues):
             for c in cues}
 
 
-def duplicate_conflicts(con, keep, duplicate):
-    """Why two records of one file cannot be combined without losing user data ([] - they can)."""
+def duplicate_conflicts(con, keep, duplicate, fewer_cues=None):
+    """Why two records of one file cannot be combined without losing user data ([] - they can).
+
+    `fewer_cues`: the user chose to keep the file with more cues, and the other one had
+    this many. Its cues may be dropped as long as that is still true.
+    """
     if keep.get('lib_id') is None or duplicate.get('lib_id') is None:
         return [] if duplicate.get('lib_id') is None else [tr('no library row')]
     a, b = _library_row(con, keep['lib_id']), _library_row(con, duplicate['lib_id'])
@@ -686,7 +692,8 @@ def duplicate_conflicts(con, keep, duplicate):
     if b.get('bpm_lock') and a.get('bpm') and a.get('beats') != b.get('beats'):
         problems.append('BPM')
     ours, theirs = _user_cues(con, keep['lib_id']), _user_cues(con, duplicate['lib_id'])
-    if ours and theirs and not _cue_set(theirs) <= _cue_set(ours):
+    chosen = fewer_cues is not None and len(theirs) <= fewer_cues and len(theirs) < len(ours)
+    if ours and theirs and not chosen and not _cue_set(theirs) <= _cue_set(ours):
         problems.append(tr('cues'))
     return problems
 
@@ -715,8 +722,11 @@ _ANALYSIS_GROUPS = (
 )
 
 
-def absorb_duplicate(con, keep, duplicate):
-    """Move the data of a second record of the same file to the original and delete the record."""
+def absorb_duplicate(con, keep, duplicate, same_audio=True):
+    """Move the data of a second record of the same file to the original and delete the record.
+
+    With `same_audio=False` (two versions of a track) the analysis is not moved: it does not fit.
+    """
     keep_lib, dup_lib = keep.get('lib_id'), duplicate.get('lib_id')
     if keep_lib is not None and dup_lib is not None:
         a, b = _library_row(con, keep_lib), _library_row(con, dup_lib)
@@ -725,7 +735,7 @@ def absorb_duplicate(con, keep, duplicate):
             if b.get(field) and not a.get(field):
                 values[field] = b[field]
         for anchor, fields in _ANALYSIS_GROUPS:
-            if b.get(anchor) and not a.get(anchor):
+            if same_audio and b.get(anchor) and not a.get(anchor):
                 values.update({f: b[f] for f in fields if f in b})
         if b.get('timesplayed'):
             values['timesplayed'] = (a.get('timesplayed') or 0) + b['timesplayed']
@@ -740,7 +750,7 @@ def absorb_duplicate(con, keep, duplicate):
                 con.execute('UPDATE cues SET track_id=? WHERE id=?', (keep_lib, cue['id']))
         con.execute('UPDATE PlaylistTracks SET track_id=? WHERE track_id=?', (keep_lib, dup_lib))
         con.execute('UPDATE OR IGNORE crate_tracks SET track_id=? WHERE track_id=?', (keep_lib, dup_lib))
-    if not con.execute('SELECT 1 FROM track_analysis WHERE track_id=? LIMIT 1', (keep['loc_id'],)).fetchone():
+    if same_audio and not con.execute('SELECT 1 FROM track_analysis WHERE track_id=? LIMIT 1', (keep['loc_id'],)).fetchone():
         con.execute('UPDATE track_analysis SET track_id=? WHERE track_id=?',
                     (keep['loc_id'], duplicate['loc_id']))
     return mx.delete_track_rows(con, duplicate['loc_id'])
@@ -1015,7 +1025,8 @@ def _apply_deletions(con, plan, result, log):
                 tr('skipped id={loc_id}: deletion cancelled: {reason}', loc_id=it['loc_id'], reason=reason))
             continue
         if it.get('keep_loc_id') is not None:
-            info = absorb_duplicate(con, _track_ids(con, it['keep_loc_id']), _track_ids(con, it['loc_id']))
+            info = absorb_duplicate(con, _track_ids(con, it['keep_loc_id']), _track_ids(con, it['loc_id']),
+                                    it.get('same_audio', True))
         else:
             info = mx.delete_track_rows(con, it['loc_id'])
         result['deleted'] += 1

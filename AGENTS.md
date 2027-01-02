@@ -31,7 +31,7 @@ Standardize MP3 names and tags (folders or files).
 - `--preview`: show the actions, change nothing.
 - `--reprocess`: also process files that the rename log lists as done (skipped by default).
 - `--on-conflict keep-both|skip`: what to do on a name conflict (default `keep-both`).
-- `--prefer-cued`: `mp3std` only; keep the file with user-set Mixxx cues if only one of the two has them.
+- `--prefer-cued`: `mp3std` only; keep the file with more user-set Mixxx cues and delete the other one; equal numbers follow `--on-conflict`.
 - `--json`: JSON summary on stdout, the log goes to stderr.
 
 ### `resume [--list] [--discard] [--yes] [--json]` (both programs)

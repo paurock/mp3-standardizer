@@ -46,11 +46,16 @@ class CueConflictPreferenceTests(unittest.TestCase):
         self.assertEqual(preferred_cue_winner(automatic, hotcue), 'existing')
         self.assertIsNone(preferred_cue_winner(automatic, {'full': {'cues': []}}))
 
-    def test_side_with_other_user_data_is_not_dropped_silently(self):
-        with_cues = {'full': {'cues': [{'type': 1, 'hotcue': 0}]}}
-        for data in ({'playlists': ['Set']}, {'crates': ['C']}, {'library': {'rating': 3}},
-                     {'library': {'timesplayed': 2}}, {'library': {'comment': 'note'}}):
-            self.assertIsNone(preferred_cue_winner({'full': dict(data, cues=[])}, with_cues), data)
+    def test_side_with_more_cues_wins(self):
+        def side(count, **library):
+            return {'full': {'cues': [{'type': 1, 'hotcue': n} for n in range(count)], 'library': library}}
+        self.assertEqual(preferred_cue_winner(side(4), side(2)), 'current')
+        self.assertEqual(preferred_cue_winner(side(2), side(4)), 'existing')
+        self.assertIsNone(preferred_cue_winner(side(3), side(3)))
+        self.assertEqual(preferred_cue_winner(side(4, rating=5), side(2, rating=5)), 'current')
+        for field in ('rating', 'color', 'comment'):
+            self.assertIsNone(preferred_cue_winner(side(4, **{field: 1}), side(2, **{field: 2})), field)
+        self.assertIsNone(preferred_cue_winner(side(4, bpm=1, beats=b'a'), side(2, bpm_lock=1, beats=b'b')))
 
 
 class CuePreferencePipelineTests(unittest.TestCase):
@@ -74,6 +79,7 @@ class CuePreferencePipelineTests(unittest.TestCase):
         con = sqlite3.connect(db)
         rows = con.execute('SELECT t.filename, l.id, (SELECT COUNT(*) FROM cues WHERE track_id=l.id '
                            'AND type=1) FROM track_locations t JOIN library l ON l.location=t.id').fetchall()
+        self.playlist = con.execute('SELECT track_id FROM PlaylistTracks').fetchall()
         con.close()
         return sorted(os.listdir(music)), rows
 
@@ -90,8 +96,17 @@ class CuePreferencePipelineTests(unittest.TestCase):
         self.assertEqual(files, ['Artist - Song.mp3'])
         self.assertEqual(rows, [('Artist - Song.mp3', 2, 2)])
 
-    def test_both_files_stay_when_the_other_one_is_in_a_playlist(self):
-        files, rows = self.run_case(self.CUED, dict(self.ANALYZED, playlist=True))
+    def test_file_with_more_cues_stays_and_gets_the_playlist_of_the_other(self):
+        more = {'bpm': 120.0, 'cues': [(2, -1), (1, 0), (1, 1), (1, 2)]}
+        for current, existing, winner in ((more, dict(self.CUED, playlist=True), 1),
+                                          (dict(self.CUED, playlist=True), more, 2)):
+            files, rows = self.run_case(current, existing)
+            self.assertEqual(files, ['Artist - Song.mp3'])
+            self.assertEqual(rows, [('Artist - Song.mp3', winner, 3)])
+            self.assertEqual(self.playlist, [(winner,)])
+
+    def test_both_files_stay_when_the_numbers_are_equal(self):
+        files, rows = self.run_case(self.CUED, self.CUED)
         self.assertEqual(len(files), 2)
         self.assertEqual(len(rows), 2)
 

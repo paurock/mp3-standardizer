@@ -330,8 +330,8 @@ def build_parser():
     p = sub.add_parser('standardize', help=tr('standardize MP3 names and tags (folder or files)'))
     add_standardize_options(p)
     p.add_argument('--prefer-cued', action='store_true',
-                   help=tr('on a conflict, automatically keep the file with Mixxx cues if only one '
-                           'of the two has cues'))
+                   help=tr('on a conflict, automatically keep the file with more Mixxx cues and delete the '
+                           'other one'))
     p.set_defaults(func=cmd_standardize)
 
     # update-db
@@ -357,8 +357,8 @@ def build_parser():
     p = sub.add_parser('run', help=tr('pipeline: standardization + Mixxx database update'))
     add_standardize_options(p)
     p.add_argument('--prefer-cued', action='store_true',
-                   help=tr('on a conflict, automatically keep the file with Mixxx cues if only one '
-                           'of the two has cues'))
+                   help=tr('on a conflict, automatically keep the file with more Mixxx cues and delete the '
+                           'other one'))
     p.add_argument('--no-db', action='store_true', help=tr('do not update the Mixxx database'))
     p.add_argument('--yes', action='store_true', help=tr('do not ask for confirmation (for scripts)'))
     p.add_argument('--db', default='', help=tr('path to the Mixxx database'))

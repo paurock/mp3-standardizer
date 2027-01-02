@@ -18,7 +18,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 - Files that are already processed according to the log are skipped (`--reprocess` turns this off).
 - `events.log`, and the state of the open window in `doctor`.
 - **Interface languages**: English and Russian, switched in the window, with `--lang` or with `MP3STANDARDIZER_LANG`. Language packs are JSON files; third-party packs are picked up from the `locales` folder in the data folder.
-- The option to keep the file with Mixxx cues is also in the separate standardization window.
+- The option to keep the file with more Mixxx cues is also in the separate standardization window.
 
 ### Changed
 
@@ -27,8 +27,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 - Duplicates added by a Mixxx rescan are merged into the original record, which keeps its ID, cues, playlists, rating and history.
 - Logs (`rename_log.jsonl`) of older versions are read without conversion.
 - Free space is checked before the run and before each file; the online lookup has short timeouts and pauses when there is no connection.
-- Keeping the file with cues automatically counts only cues set by the user. Mixxx adds the main cue, intro and outro to analyzed tracks by itself, and because of them the option almost never worked. If the other file has playlists, crates, rating, history, a comment or a color, the program asks.
-- After such a merge the record of the deleted file is removed from the Mixxx database even if Mixxx has analyzed it, so the record with the cues gets the new path.
+- **On a conflict the option keeps the file with more cues** (before: only if the other one had none). Only cues set by the user count: Mixxx adds the main cue, intro and outro by itself, and because of them the option almost never worked. Playlists, crates and the play count of the deleted file go to the kept track. With equal numbers, or a different rating, color or comment on both sides, the program asks.
 - One locked or damaged file no longer stops the whole run.
 - Code, comments, documentation and `.cmd` file names are in English. The default interface language follows the system.
 - New file and folder names: `report.txt`, `MP3Standardizer_old_files` (an existing folder with the old name is still used).

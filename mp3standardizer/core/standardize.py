@@ -1082,29 +1082,39 @@ def is_user_cue(cue):
     return hotcue is not None and int(hotcue) >= 0
 
 
-def _has_other_user_data(full):
-    """Playlists, crates, rating, play history, comment or color set by the user."""
-    library = full.get('library') or {}
-    return bool(full.get('playlists') or full.get('crates') or library.get('rating')
-                or library.get('timesplayed') or library.get('last_played_at')
-                or str(library.get('comment') or '').strip() or library.get('color'))
+def user_cue_count(side):
+    """Number of user cues of a conflict side; a file Mixxx does not know has none."""
+    full = (side or {}).get('full') or {}
+    return sum(1 for cue in full.get('cues') or [] if is_user_cue(cue))
+
+
+def _can_combine(winner, loser):
+    """Whether the other user data of the loser can go to the winner without losing anything.
+
+    Playlists, crates and the play count are always moved. Must not be looser than
+    core.updater.duplicate_conflicts, or the file is deleted and its record stays.
+    """
+    a = ((winner or {}).get('full') or {}).get('library') or {}
+    b = ((loser or {}).get('full') or {}).get('library') or {}
+    if b.get('mixxx_deleted'):
+        return False
+    if any(a.get(field) and b.get(field) and a[field] != b[field] for field in ('rating', 'color', 'comment')):
+        return False
+    return not (b.get('bpm_lock') and a.get('bpm') and a.get('beats') != b.get('beats'))
 
 
 def preferred_cue_winner(current, existing):
-    """Return the side with user cues if only one side has them.
+    """Return the side with more user cues: 'current' or 'existing'.
 
-    `None` means "ask the user": both or neither side has cues, or the side
-    without cues holds other user data (playlists, crates, rating, play history,
-    comment, color) that would be lost.
+    `None` means "ask the user": the numbers are equal, or both sides have a
+    different rating, color, comment or locked beatgrid.
     """
-    sides = {}
-    for name, side in (('current', current), ('existing', existing)):
-        full = (side or {}).get('full') or {}
-        sides[name] = (any(is_user_cue(c) for c in full.get('cues') or []), _has_other_user_data(full))
-    if sides['current'][0] == sides['existing'][0]:
+    ours, theirs = user_cue_count(current), user_cue_count(existing)
+    if ours == theirs:
         return None
-    winner, loser = ('current', 'existing') if sides['current'][0] else ('existing', 'current')
-    return None if sides[loser][1] else winner
+    if ours > theirs:
+        return 'current' if _can_combine(current, existing) else None
+    return 'existing' if _can_combine(existing, current) else None
 
 
 def _count(records):
@@ -1145,8 +1155,8 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
     unchecked some in the list. `folder` is then the common folder of the
     chosen files. No backup copies are made: a file is replaced atomically, and a
     file that loses a merge is deleted for good.
-    `prefer_cued` automatically keeps the side with Mixxx cues when only one side
-    of a conflict has them; otherwise the resolver decides.
+    `prefer_cued` automatically keeps the side with more Mixxx cues of a
+    conflict (see preferred_cue_winner); with equal numbers the resolver decides.
     `library` is the DJ library the files may belong to (see core.library);
     without it the files are simply renamed on disk.
 
@@ -1638,8 +1648,9 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
             if automatic_winner:
                 decision = {'action': 'merge', 'winner': automatic_winner}
                 kept = tr('current file A') if automatic_winner == 'current' else tr('existing file B')
-                log(tr('[AUTO CONFLICT] {bname} -> {want_name}: only one side has cues; kept {kept}',
-                       bname=bname, want_name=want_name, kept=kept))
+                log(tr('[AUTO CONFLICT] {bname} -> {want_name}: cues {ours} (A) and {theirs} (B); kept {kept}',
+                       bname=bname, want_name=want_name, kept=kept, ours=user_cue_count(ctx['current']),
+                       theirs=user_cue_count(ctx['existing'])))
             elif preview or conflict_resolver is None:
                 decision = {'action': 'keep_both'}
             elif not last_pass:
@@ -1679,6 +1690,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                              'status': 'merged', 'in_library': in_library,
                              'outside_library': outside_library, 'path_changed': False,
                              'cue_preference': bool(automatic_winner),
+                             'loser_cues': user_cue_count(ctx['current']),
                              'confirmed': not automatic_winner,
                              'notes': [tr('merge: kept existing file B')]}
                     record = {'src': bname, 'dst': os.path.basename(existing_path), 'status': 'merged',
@@ -1721,6 +1733,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                              'status': 'merged', 'in_library': bool(ctx['existing'].get('in_db')),
                              'outside_library': False, 'path_changed': False,
                              'cue_preference': bool(automatic_winner),
+                             'loser_cues': user_cue_count(ctx['existing']),
                              'confirmed': not automatic_winner,
                              'notes': [tr('merge: kept current file A')]}
                     try:

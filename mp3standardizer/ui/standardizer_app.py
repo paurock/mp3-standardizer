@@ -109,7 +109,7 @@ def _run_window(state, library_factory):
                     variable=skip_var).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
     prefer_cued_var = tk.BooleanVar(value=bool(settings.get('prefer_cued_conflict', False)))
     if has_library:
-        ttk.Checkbutton(opts, text=tr('On a conflict, automatically keep the file that has Mixxx cues (the other one is deleted for good)'),
+        ttk.Checkbutton(opts, text=tr('On a conflict, automatically keep the file with more Mixxx cues (the other one is deleted for good)'),
                         variable=prefer_cued_var).grid(row=4, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
     btns = ttk.Frame(root, padding=(10, 8))
