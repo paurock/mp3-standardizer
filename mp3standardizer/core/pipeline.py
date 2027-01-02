@@ -73,7 +73,7 @@ def common_folder(paths):
 def run_pipeline(files, folder=None, *, do_db=False, number=False, online=True, preview=False,
                  db_path=None, log_path=None, backup_dir=None, old_dupes_dir=None,
                  scan_library=True, move_old=False, log=None, progress=None,
-                 conflict_resolver=None, stage=None, plan_ts=None):
+                 conflict_resolver=None, stage=None, plan_ts=None, prefer_cued=False):
     """Стандартизировать выбранные файлы и (необязательно) обновить базу Mixxx.
 
     Повторяет шаг 3 пайплайна:
@@ -103,7 +103,8 @@ def run_pipeline(files, folder=None, *, do_db=False, number=False, online=True, 
     stage('Стандартизация имён…', 'std')
     std = sd.process_folder(
         folder, recursive=False, number=number, online=online, preview=preview,
-        log=log, progress=progress, conflict_resolver=conflict_resolver, files=files)
+        log=log, progress=progress, conflict_resolver=conflict_resolver, files=files,
+        prefer_cued=prefer_cued)
 
     db_result = None
     db_error = ''
