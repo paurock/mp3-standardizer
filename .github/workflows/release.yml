@@ -58,8 +58,20 @@ jobs:
           from mp3standardizer.ui.pipeline_app import run_gui
 
           if __name__ == "__main__":
-              run_gui()
+              run_gui(check_updates=True)
           '@ | Set-Content -Path entry_gui.py -Encoding utf8
+
+      - name: Create PyInstaller entry point for updater
+        shell: pwsh
+        run: |
+          @'
+          from mp3standardizer.core.selfupdate import run_updater_cli
+          import sys
+
+          if __name__ == "__main__":
+              sys.exit(run_updater_cli())
+          '@ | Set-Content -Path entry_updater.py -Encoding utf8
+
 
       - name: Build Windows CLI executable
         run: >-
@@ -70,6 +82,11 @@ jobs:
         run: >-
           python -m PyInstaller --noconfirm --clean --onefile --windowed
           --name mp3std_gui --collect-submodules mp3standardizer entry_gui.py
+
+      - name: Build Windows updater executable
+        run: >-
+          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          --name mp3std_updater --collect-submodules mp3standardizer entry_updater.py
 
       - name: Smoke test CLI executable
         shell: pwsh
@@ -85,6 +102,15 @@ jobs:
             throw "GUI executable missing"
           }
           Write-Host "GUI executable present"
+
+      - name: Smoke test updater executable
+        shell: pwsh
+        run: |
+          if (-not (Test-Path .\dist\mp3std_updater.exe)) {
+            throw "Updater executable missing"
+          }
+          .\dist\mp3std_updater.exe --help | Out-Null
+          Write-Host "Updater executable present"
 
       - name: Create checksums
         shell: pwsh
@@ -111,6 +137,14 @@ jobs:
           path: |
             dist/mp3std_gui.exe
 
+      - name: Upload updater artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mp3std_updater-windows
+          path: |
+            dist/mp3std_updater.exe
+            dist/SHA256SUMS.txt
+
   publish-release:
     needs: build-windows
     runs-on: ubuntu-latest
@@ -127,13 +161,17 @@ jobs:
           name: mp3std_gui-windows
           path: dist
 
+      - name: Download updater artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: mp3std_updater-windows
+          path: dist
+
       - name: Combine checksums
-        shell: pwsh
         run: |
-          $guiHash = (Get-FileHash dist/mp3std_gui.exe -Algorithm SHA256).Hash.ToLower()
-          $cliHash = (Get-FileHash dist/mp3std_cli.exe -Algorithm SHA256).Hash.ToLower()
-          "$guiHash  mp3std_gui.exe`n$cliHash  mp3std_cli.exe" | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
-          cat dist/SHA256SUMS.txt
+          cd dist
+          sha256sum mp3std_gui.exe mp3std_cli.exe mp3std_updater.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -143,4 +181,5 @@ jobs:
           files: |
             dist/mp3std_gui.exe
             dist/mp3std_cli.exe
+            dist/mp3std_updater.exe
             dist/SHA256SUMS.txt

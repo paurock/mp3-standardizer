@@ -8,6 +8,9 @@ version = "1.1.2"
 description = "DJ-библиотека: стандартизация имён и ID3-тегов MP3, безопасное обновление путей в базе Mixxx (ядро + CLI для любой ОС, UI для Windows)"
 readme = "README.md"
 requires-python = ">=3.8"
+dependencies = [
+    "packaging>=21",
+]
 license = { text = "MIT" }
 authors = [{ name = "paurock" }]
 keywords = ["mp3", "id3", "dj", "mixxx", "library", "cli"]
