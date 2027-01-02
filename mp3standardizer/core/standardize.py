@@ -1003,6 +1003,15 @@ def format_conflict_text(ctx):
     return '\n'.join(lines)
 
 
+def preferred_cue_winner(current, existing):
+    """Вернуть сторону с метками, если они есть только у одной стороны."""
+    current_has_cues = bool(((current or {}).get('full') or {}).get('cues'))
+    existing_has_cues = bool(((existing or {}).get('full') or {}).get('cues'))
+    if current_has_cues == existing_has_cues:
+        return None
+    return 'current' if current_has_cues else 'existing'
+
+
 def _copy_loser_to_backup(src_path, backup_root):
     """Резервная копия проигравшего файла перед слиянием."""
     if not backup_root:
@@ -1015,7 +1024,7 @@ def _copy_loser_to_backup(src_path, backup_root):
 
 
 def process_folder(folder, recursive=False, number=False, online=True, preview=False, log=None, progress=None,
-                   conflict_resolver=None, files=None):
+                   conflict_resolver=None, files=None, prefer_cued=False):
     """Обработать папку или явно переданный список файлов (`files`).
 
     `files` используется пайплайном, когда пользователь выбрал отдельные треки
@@ -1360,7 +1369,14 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
             ctx['existing']['db_original'] = ex_orig
             ctx_text = format_conflict_text(ctx)
             decision = None
-            if preview or conflict_resolver is None:
+            automatic_winner = (preferred_cue_winner(ctx['current'], ctx['existing'])
+                                if prefer_cued and not ex_error else None)
+            if automatic_winner:
+                decision = {'action': 'merge', 'winner': automatic_winner}
+                kept = 'текущий файл A' if automatic_winner == 'current' else 'существующий файл B'
+                log(f'[АВТОКОНФЛИКТ] {bname} -> {want_name}: метки есть только у одной стороны; '
+                    f'оставлен {kept}')
+            elif preview or conflict_resolver is None:
                 decision = {'action': 'keep_both'}
             else:
                 try:
