@@ -7,6 +7,8 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 ### Added
 
 - On a name conflict the file with the higher bitrate can be kept automatically if the number of cues is the same: a checkbox and `--prefer-bitrate`. If the bitrate is the same too, one of the two equal files is kept. Also in MP3 Renamer.
+- Russian names in Latin letters can be written in Cyrillic: a checkbox and `--fix-translit`. “Kino - Gruppa Krovi” becomes “Кино - Группа Крови” if a music catalog has the same artist, title and length. If the spelling is not found, the name stays and the report suggests one.
+- Reports can be saved as text files: **Save the renaming report…** as soon as the files are finished, and **Save the database report…** after the database update. MP3 Renamer, MP3 Doctor, the healing window and the separate windows have **Save the report…**.
 - The conflict window shows the bitrate.
 - Website with downloads and a guide: https://paurock.github.io/mp3-standardizer/
 
@@ -19,6 +21,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- **Russian names turned into “Êèíî”** if the tags of a file were in Windows-1251, and into Chinese characters if they were in UTF-16 with a wrong byte order. Such tags are read correctly now. Files that an earlier version has renamed this way are repaired by the next run on the same folder; they are not skipped.
 - The remaining time was far too short if many files were already processed, and was shown as “0:02” without units. Now only files that need work are counted, by the speed of the last ones, without the time of waiting for your answers. The window shows the time passed, left and in total.
 - The language could be changed only on the first step; on the other steps and during a run a click on the selector did nothing. Now it works at any moment and keeps the step, the progress and the result.
 

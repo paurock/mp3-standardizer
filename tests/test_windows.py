@@ -22,6 +22,7 @@ except Exception as ex:
 
 from mp3standardizer import i18n  # noqa: E402
 from mp3standardizer.core import mixxx as mx  # noqa: E402
+from mp3standardizer.core import pipeline  # noqa: E402
 from mp3standardizer.core import standardize as sd  # noqa: E402
 from mp3standardizer.core.session import unfinished_sessions  # noqa: E402
 from mp3standardizer.ui import heal_dialog, pipeline_app, standardizer_app, window_state  # noqa: E402
@@ -110,6 +111,55 @@ class WindowTests(unittest.TestCase):
         app.banner_continue.invoke()
         self.wait(root, app)
         self.assertEqual(sorted(os.listdir(self.music)), [f'Artist - Song {n}.mp3' for n in range(3)])
+        app._on_close()
+
+    def test_export_of_the_report(self):
+        for number, name in enumerate(sorted(os.listdir(self.music)), 1):
+            con = sqlite3.connect(os.environ['MIXXX_DB_PATH'])
+            con.execute('INSERT INTO track_locations (id, location, filename, directory) VALUES (?, ?, ?, ?)',
+                        (number, mx.to_db_path(os.path.join(self.music, name)), name, mx.to_db_path(self.music)))
+            con.commit()
+            con.close()
+        root, app = self.open_pipeline()
+        names, database = app.export_names_btn, app.export_database_btn
+        self.assertTrue(names.instate(['disabled']) and database.instate(['disabled']))
+        release, real = threading.Event(), pipeline.up.build_plan
+
+        def slow_plan(*args, **kwargs):
+            release.wait(20)
+            return real(*args, **kwargs)
+
+        def save(button):
+            target = os.path.join(self.dir, 'report.txt')
+            with mock.patch('tkinter.filedialog.asksaveasfilename', return_value=target), \
+                    mock.patch('tkinter.messagebox.showinfo'):
+                button.invoke()
+            with open(target, encoding='utf-8-sig') as f:
+                return f.read()
+        with mock.patch.object(pipeline.up, 'build_plan', side_effect=slow_plan):
+            app._start_run()
+            self.assertTrue(names.instate(['disabled']))
+            self.pump(root, lambda: app.database_busy)
+            # the first stage is finished, the second one is running
+            self.assertIn('f0.mp3 -> Artist - Song 0.mp3', save(names))
+            self.assertTrue(database.instate(['disabled']))
+            release.set()
+            self.wait(root, app)
+        app._rebuild()  # the buttons work after a change of the language too
+        self.assertIn('f0.mp3 -> Artist - Song 0.mp3', save(app.export_names_btn))
+        text = save(app.export_database_btn)
+        self.assertIn('Paths updated: 3', text)
+        self.assertTrue(text.startswith('Mixxx database report'))
+        self.assertEqual([n for n in os.listdir(self.dir) if n.startswith('.mp3std_tmp')], [])
+        with mock.patch('tkinter.filedialog.asksaveasfilename', return_value=''):
+            app.export_database_btn.invoke()  # cancelled
+        app._restart()
+        app.db_var.set(False)
+        app.source_type, app.source_folder = 'folder', self.music
+        app._rescan_source()
+        app._start_run()
+        self.wait(root, app)
+        self.assertTrue(app.export_names_btn.instate(['!disabled']) and app.export_database_btn.instate(['disabled']))
         app._on_close()
 
     def test_window_cannot_be_closed_during_the_database_update(self):

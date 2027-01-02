@@ -30,11 +30,14 @@ import time
 import urllib.parse
 import urllib.error
 import urllib.request
+from collections import Counter
 
 from ..i18n import tr
 from . import fsutil as fs
 from .instance import work_lock
 from .library import NullLibrary
+from .cyrillic import (fix_text, has_cyrillic, looks_translit, name_key, respell, same_name, split_title,
+                       to_cyrillic)
 from .paths import default_rename_log, file_added_ns, reports_dir
 from .session import RunInterrupted, Session
 from .settings import load_settings, save_settings  # noqa: F401  (re-export for compatibility)
@@ -144,6 +147,8 @@ def decode_text(body):
     if enc == 0:
         s = data.decode('latin-1', 'replace')
     elif enc == 1:
+        s = data.decode('utf-16', 'replace')
+    elif data[:2] in (b'\xff\xfe', b'\xfe\xff'):  # a wrong mark of the encoding
         s = data.decode('utf-16', 'replace')
     elif enc == 2:
         s = data.decode('utf-16-be', 'replace')
@@ -425,6 +430,7 @@ class MetadataResolver:
         self.album_cache = {}
         self.cover_cache = {}
         self.musicbrainz_cache = {}
+        self.cyrillic_cache = {}
         self.lookup_cache = {}
         self.last_musicbrainz_request = 0.0
         self.last_error = ''
@@ -651,6 +657,67 @@ class MetadataResolver:
         self.musicbrainz_cache[key] = result
         return result
 
+    def lookup_cyrillic(self, artist, title, duration):
+        """(artist, title) in Russian for a name in Latin letters, or None.
+
+        Accepted only if the catalog has the same artist, the same title by the sound of the
+        letters, and the same length.
+        """
+        key = (name_key(artist), name_key(title), round(duration or 0))
+        if key in self.cyrillic_cache:
+            return self.cyrillic_cache[key]
+        guess_artist, guess_title = to_cyrillic(artist), to_cyrillic(title)
+        result = None
+        for source in (self._cyrillic_itunes, self._cyrillic_deezer, self._cyrillic_musicbrainz):
+            try:
+                found = source(guess_artist, guess_title, artist)
+            except Exception as ex:
+                self.last_error = str(ex)
+                continue
+            for cand_artist, cand_title, seconds in found:
+                cand_title = split_title(clean_text(cand_title))[0]
+                if not same_name(title, cand_title) or name_key(cand_artist) != key[0]:
+                    continue
+                if duration and seconds and abs(duration - seconds) > 8:
+                    continue
+                if result is None or not has_cyrillic(result[0]):
+                    result = (clean_text(cand_artist), cand_title)
+            if result and has_cyrillic(result[0]):
+                break
+        if result or not self.offline:
+            self.cyrillic_cache[key] = result
+        return result
+
+    def _cyrillic_itunes(self, artist, title, _original):
+        data = self._get_json('https://itunes.apple.com/search?' + urllib.parse.urlencode(
+            {'term': f'{artist} {title}', 'entity': 'song', 'limit': 30, 'country': 'RU'}))
+        return [(r.get('artistName') or '', r.get('trackName') or '', (r.get('trackTimeMillis') or 0) / 1000)
+                for r in data.get('results') or []]
+
+    def _cyrillic_deezer(self, artist, title, _original):
+        data = self._get_json('https://api.deezer.com/search?' + urllib.parse.urlencode(
+            {'q': f'{artist} {title}', 'limit': 30}))
+        return [((t.get('artist') or {}).get('name') or '', t.get('title') or '', t.get('duration') or 0)
+                for t in data.get('data') or []]
+
+    def _cyrillic_musicbrainz(self, artist, title, original):
+        wait = 1.1 - (time.monotonic() - self.last_musicbrainz_request)
+        if wait > 0:
+            time.sleep(wait)
+        # "~1" forgives one letter: the guess has no "ь" and may confuse "и" and "ы"
+        words = ' AND '.join(w + ('~1' if len(w) > 3 else '') for w in re.findall(r'\w+', title))
+        names = ' OR '.join(re.findall(r'\w+', f'{artist} {original}'))
+        self.last_musicbrainz_request = time.monotonic()
+        data = self._get_json('https://musicbrainz.org/ws/2/recording/?' + urllib.parse.urlencode(
+            {'query': f'recording:({words}) AND artist:({names})', 'fmt': 'json', 'limit': 25}))
+        found = []
+        for r in data.get('recordings') or []:
+            for credit in r.get('artist-credit') or []:
+                if isinstance(credit, dict):
+                    for name in {credit.get('name'), (credit.get('artist') or {}).get('name')} - {None}:
+                        found.append((name, r.get('title') or '', (r.get('length') or 0) / 1000))
+        return found
+
     def lookup_names(self, artist, title, duration):
         """Return the artist/title spelling only on an exact match."""
         if not artist or not title:
@@ -752,9 +819,14 @@ def read_mp3_info(path):
     def get_text(fid):
         for fr in frames:
             if fr['id'] == fid:
-                return decode_text(fr['body'])
+                text = decode_text(fr['body'])
+                fixed = fix_text(text)
+                if fixed != text:
+                    repaired.append(fid)
+                return fixed
         return ''
 
+    repaired = []       # fields with Russian text in a wrong encoding
     tdrc = get_text('TDRC').strip()
     tyer = get_text('TYER').strip()
     year = ''
@@ -771,18 +843,26 @@ def read_mp3_info(path):
             except Exception:
                 apic = None
         elif fr['id'] in EXTRA_KEEP and fr['flags'] == b'\x00\x00':
-            extras.append((fr['id'], fr['body']))
-    return {
+            body = fr['body']
+            if fr['id'].startswith('T') and fr['id'] != 'TXXX' and body:
+                text = decode_text(body)
+                if fix_text(text) != text:
+                    repaired.append(fr['id'])
+                    body = make_text(fr['id'], fix_text(text))[10:]
+            extras.append((fr['id'], body))
+    info = {
         'path': path, 'raw': raw, 'tag_end': tag_end, 'ver': ver, 'frames': frames,
         'frame_ids': [fr['id'] for fr in frames], 'audio': audio, 'had_id3v1': had_v1,
         'title': get_text('TIT2'), 'artist': get_text('TPE1'), 'album': get_text('TALB'),
         'year': year, 'genre': get_text('TCON'), 'track': get_text('TRCK'), 'disc': get_text('TPOS'),
         'extras': extras, 'apic': apic, 'duration': mpeg_duration(audio),
     }
+    info['repaired'] = repaired
+    return info
 
 
 def already_standard(info, fields, base_name, number):
-    if info['ver'] != 3 or info['had_id3v1']:
+    if info['ver'] != 3 or info['had_id3v1'] or info.get('repaired'):
         return False
     ids = set(info['frame_ids'])
     if not {'TIT2', 'TPE1', 'TALB', 'TDRC', 'TCON'} <= ids:
@@ -1215,7 +1295,7 @@ def _earlier_paths(log_path):
 
 
 def process_folder(folder, recursive=False, number=False, online=True, preview=False, log=None, progress=None,
-                   conflict_resolver=None, files=None, prefer_cued=False, prefer_bitrate=False, library=None,
+                   conflict_resolver=None, files=None, prefer_cued=False, prefer_bitrate=False, fix_translit=False, library=None,
                    session=None, session_meta=None, keep_session=False, should_stop=None,
                    skip_processed=False, conflicts_last=False, observer=None):
     """Process a folder or an explicit list of files (`files`).
@@ -1226,6 +1306,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
     file that loses a merge is deleted for good.
     `prefer_cued` and `prefer_bitrate` choose the side of a conflict with more Mixxx
     cues or a higher bitrate (see automatic_winner); the resolver decides the rest.
+    `fix_translit` writes Russian names in Cyrillic if the catalogs confirm the spelling.
     `library` is the DJ library the files may belong to (see core.library);
     without it the files are simply renamed on disk.
 
@@ -1246,7 +1327,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         with contextlib.nullcontext() if preview and session is None else work_lock():
             return _process_folder(
                 folder, recursive, number, online, preview, log or print, progress, conflict_resolver, files,
-                prefer_cued, prefer_bitrate, library, session, session_meta, keep_session,
+                prefer_cued, prefer_bitrate, fix_translit, library, session, session_meta, keep_session,
                 should_stop or (lambda: False), skip_processed, conflicts_last, observer)
     finally:
         library.close()
@@ -1255,7 +1336,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
 
 
 def _process_folder(folder, recursive, number, online, preview, log, progress, conflict_resolver, files,
-                    prefer_cued, prefer_bitrate, library, session, session_meta, keep_session, should_stop, skip_processed,
+                    prefer_cued, prefer_bitrate, fix_translit, library, session, session_meta, keep_session, should_stop, skip_processed,
                     conflicts_last, observer):
     resumed = session is not None
     if resumed:
@@ -1266,6 +1347,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         online = bool(session.options.get('online'))
         prefer_cued = bool(session.options.get('prefer_cued'))
         prefer_bitrate = bool(session.options.get('prefer_bitrate'))
+        fix_translit = bool(session.options.get('fix_translit'))
         skip_processed = bool(session.options.get('skip_processed'))
         session.requeue()
     folder = os.path.abspath(folder)
@@ -1333,7 +1415,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
             if not resumed:
                 session = Session.create(
                     run_id, files, folder,
-                    {'number': number, 'online': online, 'prefer_cued': prefer_cued, 'prefer_bitrate': prefer_bitrate,
+                    {'number': number, 'online': online, 'prefer_cued': prefer_cued, 'prefer_bitrate': prefer_bitrate, 'fix_translit': fix_translit,
                      'skip_processed': skip_processed}, report_dir, session_meta)
         except OSError as ex:
             raise SystemExit(tr('Could not prepare the run, no file was changed: {ex}', ex=ex))
@@ -1435,9 +1517,31 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
             current_to_orig.pop(fs.norm_key(old_path), None)
         renamed_now.append([new_path, old_path])
 
+    def still_good(entry, name):
+        """The name needs nothing that an earlier run could not do or was not asked to do."""
+        if fix_text(name) != name:
+            return False
+        title = name[:-4].rpartition(' - ')[2]
+        return not (fix_translit and not entry.get('translit') and looks_translit(title))
+
+    def known_artists():
+        """Artists the user already has in Cyrillic: {name_key: name}."""
+        if not artists:
+            names = Counter(os.path.basename(p)[:-4].partition(' - ')[0] for p in files)
+            names.update(library.artists())
+            artists[0] = {}
+            for name, _ in reversed(names.most_common()):  # the most frequent spelling wins
+                if has_cyrillic(name) and fix_text(name) == name:
+                    artists[0][name_key(name)] = clean_text(name)
+        return artists[0]
+
+    artists = {}
+
     def done_earlier(path):
         """An earlier run has finished this file, and it has not changed since."""
         entry = processed_by_path.get(fs.norm_key(path))
+        if entry and not still_good(entry, os.path.basename(path)):
+            return False
         try:
             return bool(entry) and entry.get('new_size') == os.path.getsize(path)
         except OSError:
@@ -1534,7 +1638,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         audio_md5 = hashlib.md5(info['audio']).hexdigest()
         old_size = len(info['raw'])
         if skip_processed and not number and any(
-                e.get('audio_md5') == audio_md5 for e in processed_by_name.get((bname.lower(), old_size), [])):
+                e.get('audio_md5') == audio_md5 and still_good(e, bname) for e in processed_by_name.get((bname.lower(), old_size), [])):
             skip_as_processed(bname)  # the folder was moved after that run
             return
         in_roots = fs.is_under_any_root(old_abs, library_roots)
@@ -1561,6 +1665,20 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         disc = clean_text(info['disc'])
         notes = []
         needs_check = False
+        if info['repaired']:
+            notes.append(tr('Russian text in a wrong encoding was repaired'))
+        if fix_translit and title and artist:
+            new_artist, new_title, guess = respell(artist, title, known_artists(), (
+                lambda a, t: resolver.lookup_cyrillic(a, t, None if t != title else info['duration']))
+                if resolver is not None else None)
+            if (new_artist, new_title) != (artist, title):
+                notes.append(tr('transliteration: “{old}” → “{new}”', old=f'{artist} - {title}',
+                                new=f'{new_artist} - {new_title}'))
+                artist, title = clean_text(new_artist), clean_text(new_title)
+            if guess:
+                notes.append(tr('looks like Russian in Latin letters, but the spelling was not found; '
+                                'perhaps: {guess}', guess=guess))
+                needs_check = True
         if outside_library and not in_library:
             notes.append(tr('the file is outside the library root and not in the database yet; '
                             'Mixxx will add it as new'))
@@ -1902,7 +2020,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                      'old_size': old_size, 'new_size': len(new_bytes), 'status': status,
                      'in_library': in_library, 'outside_library': outside_library,
                      'path_changed': os.path.abspath(dst) != os.path.abspath(old_abs),
-                     'conflict': conflict_action, 'notes': notes}
+                     'conflict': conflict_action, 'notes': notes, 'translit': fix_translit}
             tmp = fs.temp_path_beside(old_abs)
             session.write_intent({'index': idx, 'kind': 'rename', 'old': old_abs, 'new': dst, 'tmp': tmp,
                                   'content_md5': hashlib.md5(new_bytes).hexdigest(),

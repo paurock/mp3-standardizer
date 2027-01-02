@@ -25,6 +25,7 @@ from ..i18n import N_, tr
 from . import dialogs as messagebox
 from . import file_picker, single_instance, theme
 from .conflict_dialog import show_conflict_dialog
+from .export import export_report, read_report
 from .heal_dialog import HealDialog
 from .language import LanguageSelector
 from .resume import ask_to_stop, database_busy_text, warn_database_busy
@@ -46,6 +47,7 @@ class PipelineApp:
             value=bool(self.settings.get('prefer_cued_conflict', False)))
         self.prefer_bitrate_var = tk.BooleanVar(
             value=bool(self.settings.get('prefer_bitrate_conflict', False)))
+        self.translit_var = tk.BooleanVar(value=bool(self.settings.get('fix_translit', False)))
         self.skip_var = tk.BooleanVar(value=True)
         self.recursive_var = tk.BooleanVar(value=False)
         self.number_var = tk.BooleanVar(value=False)
@@ -67,6 +69,7 @@ class PipelineApp:
         self.banner_problem = ''
         self.result = None        # (method, arguments) that shows the end of the last run
         self.database_busy = False
+        self.names_report = ''    # report of the finished renaming stage
         self.progress = {}        # the last progress messages of the current run
         self._tick = 0
 
@@ -197,23 +200,27 @@ class PipelineApp:
             opts, text=tr('Look up album / year / genre / cover in Deezer and iTunes'),
             variable=self.online_var).grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Checkbutton(
-            opts, text=tr('Skip files that an earlier run has already processed'), variable=self.skip_var
+            opts, text=tr('Write Russian names that are in Latin letters in Cyrillic (Gruppa Krovi → Группа Крови)'),
+            variable=self.translit_var, command=self._save_preferences
         ).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        ttk.Checkbutton(
+            opts, text=tr('Skip files that an earlier run has already processed'), variable=self.skip_var
+        ).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Label(opts, text=tr('If two files get the same name, keep automatically (the other one is deleted for '
-                                'good):')).grid(row=3, column=0, columnspan=2, sticky='w', pady=(12, 0))
+                                'good):')).grid(row=4, column=0, columnspan=2, sticky='w', pady=(12, 0))
         ttk.Checkbutton(
             opts, text=tr('the file with more Mixxx cues'),
             variable=self.prefer_cued_var, command=self._save_preferences
-        ).grid(row=4, column=0, columnspan=2, sticky='w', padx=(16, 0), pady=(6, 0))
+        ).grid(row=5, column=0, columnspan=2, sticky='w', padx=(16, 0), pady=(6, 0))
         ttk.Checkbutton(
             opts, text=tr('the file with the higher bitrate (if the number of cues is the same)'),
             variable=self.prefer_bitrate_var, command=self._save_preferences
-        ).grid(row=5, column=0, columnspan=2, sticky='w', padx=(16, 0), pady=(6, 0))
+        ).grid(row=6, column=0, columnspan=2, sticky='w', padx=(16, 0), pady=(6, 0))
         ttk.Label(
             opts, style='Muted.TLabel', wraplength=900, justify='left',
             text=tr('Tracks are numbered in the order the files were added. The audio is never '
                     'changed, only the name, tags and cover.')).grid(
-            row=6, column=0, columnspan=2, sticky='w', pady=(8, 0))
+            row=7, column=0, columnspan=2, sticky='w', pady=(8, 0))
 
     def _build_step2(self):
         f = self._make_step_frame()
@@ -334,6 +341,15 @@ class PipelineApp:
             tools, text=tr('Show details ▸'), command=self._toggle_details, state='disabled')
         self.details_btn.pack(side='left')
 
+        exports = ttk.Frame(f)
+        exports.pack(pady=(8, 0))
+        self.export_names_btn = ttk.Button(exports, text=tr('Save the renaming report…'),
+                                           command=self._export_names, state='disabled')
+        self.export_names_btn.pack(side='left')
+        self.export_database_btn = ttk.Button(exports, text=tr('Save the database report…'),
+                                              command=self._export_database, state='disabled')
+        self.export_database_btn.pack(side='left', padx=(8, 0))
+
         self.details_frame = ttk.Frame(f)
         self.details_frame.rowconfigure(0, weight=1)
         self.details_frame.columnconfigure(0, weight=1)
@@ -376,6 +392,7 @@ class PipelineApp:
         for b in (self.back_btn, self.next_btn, self.close_btn):
             b.pack_forget()
         self.heal_btn.configure(state='disabled' if self.running else 'normal')
+        self._update_exports()
         if step == 4:
             self.close_btn.pack(side='right')
             self.next_btn.pack(side='right', padx=(0, 8))
@@ -540,6 +557,7 @@ class PipelineApp:
     def _save_preferences(self):
         self.settings = load_settings()  # the language may have been saved meanwhile
         self.settings['prefer_cued_conflict'] = bool(self.prefer_cued_var.get())
+        self.settings['fix_translit'] = bool(self.translit_var.get())
         self.settings['prefer_bitrate_conflict'] = bool(self.prefer_bitrate_var.get())
         save_settings(self.settings)
 
@@ -787,7 +805,7 @@ class PipelineApp:
         self._run(files, folder, do_db=do_db, number=bool(self.number_var.get()),
                   online=bool(self.online_var.get()), skip_processed=bool(self.skip_var.get()),
                   prefer_cued=bool(self.prefer_cued_var.get()),
-                  prefer_bitrate=bool(self.prefer_bitrate_var.get()))
+                  prefer_bitrate=bool(self.prefer_bitrate_var.get()), fix_translit=bool(self.translit_var.get()))
 
     def _run(self, files, folder, **options):
         """Run the pipeline in a worker thread and show its progress."""
@@ -795,6 +813,7 @@ class PipelineApp:
         self.resumable = False
         self.running = True
         self.database_busy = False
+        self.names_report = ''
         self.result = None
         self.progress = {'prog': (self._show_position, (0, len(files)))}
         self.clock = RunClock()
@@ -824,7 +843,8 @@ class PipelineApp:
                 payload = run_pipeline(
                     files, folder, log=log_cb, progress=prog_cb, conflict_resolver=resolve_conflict,
                     stage=stage_cb, should_stop=self.stop_event.is_set, conflicts_last=True,
-                    observer=lambda state: self.q.put(('file', state)), **options)
+                    observer=lambda state: self.q.put(('file', state)),
+                    files_done=lambda std: self.q.put(('files_done', std)), **options)
                 self.q.put(('done', payload))
             except RunInterrupted as ex:
                 self.q.put(('run_interrupted', str(ex)))
@@ -886,6 +906,29 @@ class PipelineApp:
                                      passed=format_duration(self.clock.elapsed())))
         else:
             self.run_hint_var.set(format_clock(self.clock))
+
+    def _payload(self):
+        """Result of the last finished run, or {}."""
+        show, arguments = self.result or (None, ())
+        return arguments[0] if show == self._on_done else {}
+
+    def _update_exports(self):
+        """Each report can be saved as soon as its stage is finished."""
+        names = self.names_report or (self.result and not self.running)
+        self.export_names_btn.configure(state='normal' if names else 'disabled')
+        self.export_database_btn.configure(state='normal' if self._payload().get('do_db') else 'disabled')
+
+    def _export_names(self):
+        export_report(self.root, tr('Renaming report'),
+                      read_report(self.names_report) or '\n'.join(self.run_log_lines))
+
+    def _export_database(self):
+        payload = self._payload()
+        text = (read_report((payload.get('db_result') or {}).get('report')) or payload.get('plan_text')
+                or tr('The database needs no changes.'))
+        if payload.get('db_error'):
+            text = tr('Database update ERROR: ') + payload['db_error'] + '\n\n' + text
+        export_report(self.root, tr('Mixxx database report'), text)
 
     def _toggle_details(self):
         if self.running:
@@ -1052,6 +1095,9 @@ class PipelineApp:
                     self._report(kind, self._show_position, *item[1:])
                 elif kind == 'file':
                     self._report(kind, self._show_progress, item[1])
+                elif kind == 'files_done':
+                    self.names_report = item[1].get('report') or ''
+                    self._update_exports()
                 elif kind == 'needs_heal':
                     if item[1] and not self.running:
                         self._refresh_banner(item[1])

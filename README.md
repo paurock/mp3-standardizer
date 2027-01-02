@@ -84,6 +84,7 @@ If something went wrong (the run was interrupted, folders were moved, Mixxx was 
 
 - File name: `Artist - Title.mp3`; removes `_`, numeric tails, site ads and characters that Windows forbids.
 - Tags: ID3v2.3 (UTF-16) `TIT2`, `TPE1`, `TRCK`, `TALB`, `TPOS`, `TDRC`, `TCON`; outdated `TYER`/`TDAT` and ID3v1 are removed. Useful extra frames are kept: `TBPM`, `TLEN`, `TPE2`, `TCOM`, `TIT1`, `TPUB`, `TSRC`, `TKEY`, `TXXX`, `GEOB`, `POPM`, `PCNT`.
+- Russian text in a wrong encoding (“Êèíî”, “Ðšð¸ð½ð¾”, Chinese characters instead of letters) is repaired in tags and names.
 - Titles are converted to Title Case; short artist names and dotted initials keep their case.
 - Optionally looks up a missing album, year, genre and cover in Deezer and iTunes.
 - Optionally numbers files `10.`, `20.`, … in the order they were added and writes `TRCK`.
@@ -101,6 +102,7 @@ A file is marked **need review** when the year or album could not be determined,
 | Look up album / year / genre / cover | `--no-online` turns it off | |
 | Preview only | `--preview` | changes nothing |
 | Skip files that are already processed | `--reprocess` turns it off | by the rename log; on by default |
+| Write Russian names in Cyrillic | `--fix-translit` | “Gruppa Krovi” → “Группа Крови” if a catalog confirms the artist, the title and the length; off by default |
 | On a conflict, keep the file with more Mixxx cues | `--prefer-cued` | MP3 Standardizer only, off by default; the other file is deleted for good |
 | On a conflict, keep the file with the higher bitrate | `--prefer-bitrate` | if the number of cues is the same; off by default; the other file is deleted for good |
 

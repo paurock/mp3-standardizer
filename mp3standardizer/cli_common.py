@@ -159,6 +159,7 @@ def cmd_standardize(args, library_factory=NullLibrary):
     kwargs = dict(recursive=args.recursive, number=args.number, online=not args.no_online,
                   preview=args.preview, log=log_fn(args.json), conflict_resolver=resolver,
                   prefer_cued=getattr(args, 'prefer_cued', False), prefer_bitrate=args.prefer_bitrate,
+                  fix_translit=args.fix_translit,
                   skip_processed=not args.reprocess,
                   session_meta={'kind': 'standardize', 'on_conflict': args.on_conflict})
     summaries = []
@@ -288,6 +289,9 @@ def add_standardize_options(parser):
                         help=tr('process again the files that an earlier run has finished'))
     parser.add_argument('--on-conflict', choices=('keep-both', 'skip'), default='keep-both',
                         help=tr('what to do on a name conflict (default: keep both files)'))
+    parser.add_argument('--fix-translit', action='store_true',
+                        help=tr('write Russian names that are in Latin letters in Cyrillic (the spelling is taken from '
+                                'music catalogs)'))
     parser.add_argument('--prefer-bitrate', action='store_true',
                         help=tr('on a conflict of two files of the same length, automatically keep the one with the '
                                 'higher bitrate and delete the other one (if both have the same number of cues)'))

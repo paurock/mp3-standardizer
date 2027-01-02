@@ -11,6 +11,7 @@ from ..core.updater import integrity_text
 from ..i18n import tr
 from . import dialogs as messagebox
 from . import single_instance, theme
+from .export import export_report, read_report
 from .resume import database_busy_text, warn_database_busy
 
 
@@ -106,6 +107,9 @@ def _run_window(instance):
     apply_btn = ttk.Button(btns, text=tr('Apply update'), width=24, state='disabled',
                            style='Accent.TButton')
     apply_btn.grid(row=0, column=1, sticky='w', padx=8)
+    export_btn = ttk.Button(btns, text=tr('Save the report…'), state='disabled',
+                            command=lambda: export_report(root, tr('Mixxx database report'), state['report']))
+    export_btn.grid(row=0, column=9, sticky='e')
     status = tk.StringVar(value=tr('Ready to check'))
     ttk.Label(btns, textvariable=status).grid(row=0, column=3, sticky='e')
 
@@ -132,7 +136,7 @@ def _run_window(instance):
     detail.configure(yscrollcommand=dscr.set)
 
     q = queue.Queue()
-    state = {'plan': None, 'items': [], 'applying': False}
+    state = {'plan': None, 'items': [], 'applying': False, 'report': ''}
 
     def set_detail(text):
         detail.configure(state='normal')
@@ -193,11 +197,15 @@ def _run_window(instance):
                 if item[0] == 'plan':
                     check_btn.configure(state='normal')
                     fill_plan(item[1])
+                    state['report'] = format_plan(item[1])
+                    export_btn.configure(state='normal')
                 elif item[0] == 'applied':
                     check_btn.configure(state='normal')
                     apply_btn.configure(state='disabled')
                     res = item[1]
                     set_detail(format_apply_result(res))
+                    state['report'] = read_report(res.get('report')) or format_apply_result(res)
+                    export_btn.configure(state='normal')
                     status.set(tr('Done'))
                     msg = (tr('The update has been applied.\n\nPaths updated: {applied}\n'
                               'Metadata only: {metadata_only}\nRecords deleted (merge/Mixxx '
@@ -273,6 +281,7 @@ def _run_window(instance):
         check_btn.configure(state='disabled')
         apply_btn.configure(state='disabled')
         state['applying'] = True
+        export_btn.configure(state='disabled')
         status.set(tr('Applying…'))
         set_detail(database_busy_text())
         move_old = bool(move_old_var.get())

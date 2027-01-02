@@ -23,7 +23,7 @@ These are the steps for MP3 Standardizer.
 2. Click **Next**. Uncheck the tracks you do not want to change and click **Next** again.
 3. Click **Standardize and update the database** and wait. Do not open Mixxx while the program is working.
 4. If two files should get the same name, the program asks which one to keep. Not sure? Click **Keep both files**. To let the program choose, tick “more Mixxx cues” and “higher bitrate” on the first step. The other file is then deleted for good.
-5. When you see **All done!**, open Mixxx. That is all.
+5. When you see **All done!**, open Mixxx. That is all. To keep lists of the changes, click **Save the renaming report…** and **Save the database report…**.
 
 MP3 Renamer is even simpler: choose a folder and click **Standardize**. To see the result first, tick **Preview only**.
 

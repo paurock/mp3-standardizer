@@ -31,6 +31,7 @@ Standardize MP3 names and tags (folders or files).
 - `--preview`: show the actions, change nothing.
 - `--reprocess`: also process files that the rename log lists as done (skipped by default).
 - `--on-conflict keep-both|skip`: what to do on a name conflict (default `keep-both`).
+- `--fix-translit`: both renaming programs; write Russian names that are in Latin letters in Cyrillic if the online catalogs confirm the spelling.
 - `--prefer-bitrate`: both renaming programs; with the same number of cues keep the file with the higher bitrate (any of two equal files) and delete the other one. Together with `--prefer-cued`, a file with more cues but a lower bitrate is not chosen automatically. Files that differ in length by more than 3 s are never merged automatically.
 - `--prefer-cued`: `mp3std` only; keep the file with more user-set Mixxx cues and delete the other one; equal numbers follow `--on-conflict`.
 - `--json`: JSON summary on stdout, the log goes to stderr.

@@ -11,6 +11,7 @@ command line, tests and third-party programs can use them.
   * library     - music library interface; NullLibrary means "no DJ library";
   * session     - crash-safe run journal used to resume an interrupted run;
   * instance    - one window per data folder, one writer at a time, events.log;
+  * cyrillic    - broken encodings and transliteration of Russian names;
   * eta         - remaining time of a run;
   * standardize - process_folder(...) and the ID3 parser/writer;
   * selfupdate  - self-update from GitHub Releases (check, download, install).
