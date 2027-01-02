@@ -77,7 +77,7 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Build the three programs
+      - name: Build the programs
         run: python packaging/build.py
 
       - name: Smoke test CLI executable
@@ -90,7 +90,7 @@ jobs:
       - name: Smoke test GUI executables
         shell: pwsh
         run: |
-          foreach ($program in @('standardizer\mp3std', 'renamer\mp3renamer', 'doctor\mp3doctor')) {
+          foreach ($program in @('standardizer\mp3std', 'renamer\mp3renamer', 'doctor\mp3doctor', 'quality\mp3quality')) {
             $env:MP3STANDARDIZER_DATA_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid())
             $env:MP3STANDARDIZER_UPDATE_CHECK = '0'
             $gui = (Resolve-Path ".\dist\${program}_gui.exe").Path
@@ -153,7 +153,7 @@ jobs:
           & .\dist\renamer\mp3renamer_updater.exe --version
           if ($LASTEXITCODE -ne 0) { throw "Renamer updater --version failed" }
 
-      - name: Smoke test MP3 Doctor
+      - name: Smoke test Mixxx DB Doctor
         shell: pwsh
         run: |
           $env:MP3STANDARDIZER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'doctor'
@@ -164,16 +164,30 @@ jobs:
           .\dist\standardizer\mp3std_cli.exe standardize $env:MUSIC --no-online
           .\dist\doctor\mp3doctor_cli.exe heal --apply --yes
           $state = .\dist\doctor\mp3doctor_cli.exe check --json | ConvertFrom-Json
-          if (-not $state.healthy) { throw "MP3 Doctor did not heal the library" }
+          if (-not $state.healthy) { throw "Mixxx DB Doctor did not heal the library" }
           & .\dist\doctor\mp3doctor_updater.exe --version
           if ($LASTEXITCODE -ne 0) { throw "Doctor updater --version failed" }
+
+      - name: Smoke test MP3 Quality
+        shell: pwsh
+        run: |
+          $env:MP3STANDARDIZER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'quality'
+          $env:MUSIC = Join-Path $env:RUNNER_TEMP 'Low quality'
+          New-Item -ItemType Directory $env:MUSIC | Out-Null
+          python -c "import os; from tests.helpers import make_mp3; m = os.environ['MUSIC']; make_mp3(m + '/a.mp3', 'Artist', 'Low', 1, kbps=192); make_mp3(m + '/b.mp3', 'Artist', 'High', 2, kbps=320)"
+          $found = .\dist\quality\mp3quality_cli.exe scan $env:MUSIC --html "$env:MUSIC\list.html" --json | ConvertFrom-Json
+          if ($found.checked -ne 2 -or $found.tracks.Count -ne 1 -or $found.tracks[0].bitrate -ne 192) { throw "Wrong list: $($found | ConvertTo-Json)" }
+          if (-not (Test-Path "$env:MUSIC\list.html")) { throw "No web page" }
+          & .\dist\quality\mp3quality_updater.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "Quality updater --version failed" }
 
       - name: Verify Windows executable version resources
         shell: pwsh
         run: |
           $version = python -c "from mp3standardizer import __version__; print(__version__)"
-          $files = Get-ChildItem .\dist\standardizer\*.exe, .\dist\renamer\*.exe, .\dist\doctor\*.exe
-          if ($files.Count -ne 9) { throw "Expected 9 executables, got $($files.Count)" }
+          $files = Get-ChildItem .\dist\standardizer\*.exe, .\dist\renamer\*.exe, .\dist\doctor\*.exe, .\dist\quality\*.exe
+          # 12 programs, and copies of 8 of them with the version in the name
+          if ($files.Count -ne 20 -or ($files | Where-Object Name -like "*_$version.exe").Count -ne 8) { throw "Expected 20 executables, got $($files.Count)" }
           foreach ($file in $files) {
             $info = $file.VersionInfo
             if ($info.ProductVersion -ne $version -or $info.FileVersion -notin $version, "$version.0") {
@@ -193,9 +207,10 @@ jobs:
             dist/standardizer/*
             dist/renamer/*
             dist/doctor/*
+            dist/quality/*
             dist/NOTES.md
 
-  # One version publishes three separate releases from the same commit, so a fix in the
+  # One version publishes four separate releases from the same commit, so a fix in the
   # shared core always reaches every program.
   publish-release:
     needs: [version, build-windows]
@@ -213,6 +228,7 @@ jobs:
           (cd dist/standardizer && sha256sum -c SHA256SUMS.txt)
           (cd dist/renamer && sha256sum -c SHA256SUMS.txt)
           (cd dist/doctor && sha256sum -c SHA256SUMS.txt)
+          (cd dist/quality && sha256sum -c SHA256SUMS.txt)
 
       - name: Publish MP3 Renamer (standalone)
         uses: softprops/action-gh-release@v2
@@ -226,17 +242,28 @@ jobs:
           make_latest: false
           files: dist/renamer/*
 
-      - name: Publish MP3 Doctor
+      - name: Publish Mixxx DB Doctor
         uses: softprops/action-gh-release@v2
         with:
           tag_name: doctor-${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: MP3 Doctor ${{ needs.version.outputs.tag }} (checks and heals the Mixxx database)
+          name: Mixxx DB Doctor ${{ needs.version.outputs.tag }} (checks and heals the Mixxx database)
           body: |
             Checks that the Mixxx database matches the files on the disk and repairs it: moved and renamed files, traces of interrupted runs, duplicates after a Mixxx rescan. Cues, playlists, rating and history are kept.
             To rename files see MP3 Renamer; MP3 Standardizer ${{ needs.version.outputs.tag }} does both.
           make_latest: false
           files: dist/doctor/*
+
+      - name: Publish MP3 Quality
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: quality-${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: MP3 Quality ${{ needs.version.outputs.tag }} (finds tracks with a low bitrate)
+          body: |
+            Finds tracks with a low bitrate in the Mixxx library or in a folder and saves a web page where every track is a search link. Changes neither the files nor the database.
+          make_latest: false
+          files: dist/quality/*
 
       # The last one: without its tag the next run publishes everything again
       - name: Publish MP3 Standardizer

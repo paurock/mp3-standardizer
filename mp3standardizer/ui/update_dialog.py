@@ -109,8 +109,7 @@ def _show_update_dialog(root, info):
                         dlg.destroy()
                         return
                     try:
-                        updater = su.ensure_updater_exe(info)
-                        su.launch_updater(updater, sys.executable, res['path'],
+                        su.launch_updater(res['updater'], sys.executable, res['path'],
                                           res['sha256'], wait_pid=os.getpid())
                         status_var.set(tr('Restarting…'))
                         dlg.destroy()
@@ -140,7 +139,7 @@ def _show_update_dialog(root, info):
         def worker():
             try:
                 res = su.prepare_update(info, progress_cb=lambda d, t: q.put(('progress', d, t)))
-                su.ensure_updater_exe(info)
+                res['updater'] = su.ensure_updater_exe(info)
                 q.put(('ready', res))
             except Exception as ex:
                 q.put(('error', str(ex)))

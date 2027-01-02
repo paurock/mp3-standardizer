@@ -273,6 +273,40 @@ class InstallUpdateTests(unittest.TestCase):
             self.assertEqual(open(report['backup'], 'rb').read(), b'old version 1.1.0')
             self.assertFalse(os.path.exists(new))
 
+    def test_version_in_the_file_name_follows_the_update(self):
+        new = os.path.join('work', 'mp3std_gui_1.5.0.exe.new')
+        for old, expected in (('mp3std_gui_1.4.0.exe', 'mp3std_gui_1.5.0.exe'),
+                              ('mp3std_gui_1.4.0 (1).exe', 'mp3std_gui_1.5.0 (1).exe'),
+                              ('mp3std_gui.exe', 'mp3std_gui.exe'), ('My 2.0.exe', 'My 2.0.exe')):
+            self.assertEqual(su.renamed_for_version(os.path.join('a_1.0', old), new), os.path.join('a_1.0', expected))
+        with tempfile.TemporaryDirectory() as d:
+            target, new = os.path.join(d, 'mp3std_gui_1.4.0.exe'), os.path.join(d, 'mp3std_gui_1.5.0.exe.new')
+            for path, content in ((target, b'old'), (new, b'new')):
+                with open(path, 'wb') as f:
+                    f.write(content)
+            report = su.install_update(target, new, relaunch=False)
+            self.assertEqual(report['installed'], os.path.join(d, 'mp3std_gui_1.5.0.exe'))
+            self.assertTrue(os.path.isfile(report['installed']))
+            self.assertFalse(os.path.exists(target))
+
+    def test_old_updater_is_replaced_or_used(self):
+        with tempfile.TemporaryDirectory() as d:
+            local = os.path.join(d, su.UPDATER_ASSET)
+            with open(local, 'wb') as f:
+                f.write(b'old')
+            info = {'assets': {su.UPDATER_ASSET: {'url': 'https://x/u', 'size': 3}}}
+
+            def download(_url, dest, **_options):
+                with open(dest, 'wb') as f:
+                    f.write(b'new')
+            sums = {su.UPDATER_ASSET: su.hashlib.sha256(b'new').hexdigest()}
+            for error, expected in ((OSError('offline'), b'old'), (None, b'new')):
+                with mock.patch.object(su, 'fetch_checksums', return_value=sums, side_effect=error), \
+                        mock.patch.object(su, 'download_file', side_effect=download):
+                    self.assertEqual(su.ensure_updater_exe(info, exe_dir=d), local)
+                with open(local, 'rb') as f:
+                    self.assertEqual(f.read(), expected)
+
     def test_install_rejects_wrong_sha(self):
         with tempfile.TemporaryDirectory() as d:
             target, new = self._make_pair(d)

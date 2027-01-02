@@ -75,6 +75,9 @@ class RenamerTests(unittest.TestCase):
         product.activate(product.RENAMER)
         self.assertEqual(su.target_asset_name(r'C:\Apps\mp3renamer_gui.exe'), 'mp3renamer_gui.exe')
         self.assertEqual(su.target_asset_name(r'C:\Apps\mp3std_gui.exe'), '')
+        product.activate(product.DOCTOR)
+        for name in ('mp3doctor_gui.exe', 'mixxx_db_doctor_gui_1.4.0.exe', 'mixxx_db_doctor_gui_1.4.0 (1).exe'):
+            self.assertEqual(su.target_asset_name('C:\\Apps\\' + name), 'mp3doctor_gui.exe')
 
 
 if __name__ == '__main__':

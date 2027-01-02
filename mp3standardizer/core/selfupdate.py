@@ -311,7 +311,8 @@ def target_asset_name(executable=None):
     base = exe.rsplit('/', 1)[-1].lower()
     program = product.current()
     for asset in (program.gui_asset, program.cli_asset, program.updater_asset):
-        if base.startswith(asset[:-len('.exe')]):
+        kind = asset[asset.rindex('_'):-len('.exe')]
+        if base.startswith((asset[:-len('.exe')], program.download_prefix + kind)):
             return asset
     return ''
 
@@ -402,7 +403,8 @@ def prepare_update(info, asset_name=None, work_dir=None, timeout=DOWNLOAD_TIMEOU
 
     work_dir = work_dir or tempfile.mkdtemp(prefix='mp3std_update_')
     os.makedirs(work_dir, exist_ok=True)
-    dest = os.path.join(work_dir, asset_name + '.new')
+    # the updater takes the new version from this name (see renamed_for_version)
+    dest = os.path.join(work_dir, f"{asset_name[:-len('.exe')]}_{info.get('latest', '')}.exe.new")
     try:
         download_file(asset['url'], dest, timeout=timeout, progress_cb=progress_cb)
         actual = sha256_file(dest)
@@ -420,16 +422,25 @@ def prepare_update(info, asset_name=None, work_dir=None, timeout=DOWNLOAD_TIMEOU
 
 
 def ensure_updater_exe(info, exe_dir=None, work_dir=None, timeout=DOWNLOAD_TIMEOUT):
-    """Path to the local updater EXE; downloads and verifies it if it is missing.
+    """Path to the local updater EXE; downloads and verifies it if it is missing or old.
 
-    The updater stays next to the application EXE (installed from a release
-    once and not changed afterwards).
+    The updater stays next to the application EXE. If a newer one cannot be downloaded,
+    the old one does the work.
     """
     updater_asset = product.current().updater_asset
     exe_dir = os.path.abspath(exe_dir or os.path.dirname(sys.executable))
     local = os.path.join(exe_dir, updater_asset)
     if os.path.isfile(local) and os.path.getsize(local) > 0:
+        try:
+            if fetch_checksums(info, timeout=CHECK_TIMEOUT).get(updater_asset, '').lower() != sha256_file(local).lower():
+                _download_updater(info, updater_asset, exe_dir, local, work_dir, timeout)
+        except Exception:
+            pass
         return local
+    return _download_updater(info, updater_asset, exe_dir, local, work_dir, timeout)
+
+
+def _download_updater(info, updater_asset, exe_dir, local, work_dir, timeout):
     if not info or not info.get('assets'):
         raise UpdateError(tr('no release data for downloading the updater'))
     asset = _release_asset(info, updater_asset)
@@ -603,6 +614,18 @@ def launch_detached(args, cwd=None):
 # --------------------------------------------------------------------------- installation
 
 
+_VERSION_IN_NAME = re.compile(r'_(\d+(?:\.\d+)+)(?=[^.]*\.exe(?:\.new)?$)', re.IGNORECASE)
+
+
+def renamed_for_version(target_exe, new_exe):
+    """Path of the updated EXE: "mp3std_gui_1.4.0.exe" must not keep the old number in its name."""
+    folder, base = os.path.split(target_exe)
+    version = _VERSION_IN_NAME.search(os.path.basename(new_exe))
+    if not version:
+        return target_exe
+    return os.path.join(folder, _VERSION_IN_NAME.sub('_' + version.group(1), base))
+
+
 def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
                    relaunch=True, relaunch_args=None):
     """Replace target_exe with new_exe, backing up the old version and rolling back on failure.
@@ -698,6 +721,13 @@ def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
         return report
 
     report['ok'] = True
+    renamed = renamed_for_version(target_exe, new_exe)
+    if renamed != target_exe and not os.path.exists(renamed):
+        try:
+            os.rename(target_exe, renamed)
+            report['installed'] = target_exe = renamed
+        except OSError:
+            pass  # the old name works too
     if relaunch:
         try:
             launch_detached([target_exe] + list(relaunch_args or []),

@@ -42,7 +42,7 @@ def app_data_dir(program=None):
     """Application data folder (settings, rename log, reports).
 
     The folder name is MP3Standardizer for the full program and MP3Renamer for
-    the standalone one, so the two never share settings or logs. MP3 Doctor uses
+    the standalone one, so the two never share settings or logs. Mixxx DB Doctor uses
     the folder of MP3 Standardizer: it works with the same log.
 
     Windows: %LOCALAPPDATA%\\<name> (or ~\\AppData\\Local\\<name>)

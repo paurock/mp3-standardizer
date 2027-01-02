@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Window of MP3 Doctor: the "Check and heal" panel as a separate program."""
+"""Window of Mixxx DB Doctor: the "Check and heal" panel as a separate program."""
 import gc
 import tkinter as tk
 from tkinter import ttk

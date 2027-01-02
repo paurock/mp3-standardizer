@@ -2,6 +2,23 @@
 
 All notable changes. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2027-01-02
+
+### Added
+
+- **MP3 Quality**, a new program: finds tracks with a low bitrate in the whole Mixxx library or in a folder, shows the bitrate of each and saves the list as a web page. On the page every track is a search link; you choose the search engine or a music store, can limit the search to one site and mark what you have replaced. Commands: `mp3quality scan`, `--below`, `--html`. Files and the database are not changed.
+- Mixxx DB Doctor finds lost tracks under another file name and with another size: by artist, title and length. Rating, cues, playlists and history stay. If the length differs or there are several such files, nothing is changed and the report lists them.
+- Files for downloading have the version in the name, for example `mp3std_gui_1.4.0.exe`. The automatic update puts the new number into the name. The files without a number are the same programs; earlier versions need them to update.
+
+### Changed
+
+- **MP3 Doctor is now called Mixxx DB Doctor**, because it heals the Mixxx database, not MP3 files. The new command is `mixxxdoctor`; `mp3doctor` still works, and an installed MP3 Doctor updates as before.
+
+### Fixed
+
+- A track stayed missing if the log knew its new name but the file had been replaced or renamed again since then.
+- On Windows a track stayed missing in Mixxx if only the letter case of its file name had changed.
+
 ## [1.3.0] - 2027-01-02
 
 ### Added

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Command line of MP3 Doctor: mp3doctor.
+"""Command line of Mixxx DB Doctor: mp3doctor.
 
 Commands:
   check         check the log, the files and the Mixxx database; changes nothing
@@ -32,8 +32,8 @@ def cmd_gui(_args):
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        prog='mp3doctor',
-        description=tr('MP3 Doctor: checks that the Mixxx database matches the files on the disk and '
+        prog='mixxxdoctor',
+        description=tr('Mixxx DB Doctor: checks that the Mixxx database matches the files on the disk and '
                        'repairs it. Cues, playlists, rating and history are kept.'))
     add_global_options(parser)
     commands = parser.add_subparsers(dest='command', metavar=tr('COMMAND'))

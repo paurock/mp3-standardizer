@@ -157,8 +157,9 @@ def diagnose(db_path=None, log_path=None, scan_library=True, deep=False, progres
     try:
         endings = _endings(result['steps'])
         result['plan'] = up.build_plan(db_path, log_path, scan_library, endings)
-        result['library'] = audit(db_path, {item['loc_id'] for item in result['plan']['items']}, scan_library,
-                                  deep, progress, should_stop)
+        items = result['plan']['items']
+        result['library'] = audit(db_path, {item['loc_id'] for item in items}, scan_library, deep, progress,
+                                  should_stop, {item['loc_id'] for item in items if item['status'] == 'not_found'})
         if result['library']['moved']:
             result['plan'] = up.build_plan(db_path, log_path, scan_library, endings + result['library']['moved'])
     except Exception as ex:
@@ -179,7 +180,8 @@ def counts(diagnosis):
         'leftovers': len(diagnosis['leftovers']),
         'database_changes': up.plan_changes(plan) if plan else 0,
         'database': numbers,
-        'moved': len(library.get('moved', ())),
+        'moved': len(library.get('moved', ())) - library.get('by_identity', 0),
+        'renamed': library.get('by_identity', 0),
         'missing': len(library.get('missing', ())),
         'offline': len(library.get('offline', ())),
         'damaged': len(library.get('damaged', ())),
@@ -231,6 +233,7 @@ def format_diagnosis(diagnosis, with_details=True):
         (tr('Database: records of merged files to delete: {n}'), c['database']['delete_merged']),
         (tr('Database: rows that refer to missing tracks: {n}'), c['database']['orphans']),
         (tr('Files found in another folder by name and size: {n}'), c['moved']),
+        (tr('Files found under another name by artist, title and length: {n}'), c['renamed']),
         (tr('Needs your decision, will not be changed: {n}'), c['manual']),
         (tr('Tracks whose files were not found anywhere: {n}'), c['missing']),
         (tr('Tracks on a drive or in a folder that is not available now: {n}'), c['offline']),
@@ -259,7 +262,12 @@ def format_diagnosis(diagnosis, with_details=True):
         for title, key in ((tr('Files not found:'), 'missing'), (tr('Not available now:'), 'offline'),
                            (tr('Cannot be read:'), 'damaged'), (tr('Not in the database:'), 'not_in_database')):
             if library.get(key):
-                lines += ['', title] + ['  ' + path for path in library[key]]
+                lines += ['', title]
+                for path in library[key]:
+                    lines.append('  ' + path)
+                    if key == 'missing':
+                        lines += ['    ' + tr('the same song, check it yourself: {path}', path=similar)
+                                  for similar in library['similar'].get(path, ())]
     return '\n'.join(lines).rstrip()
 
 

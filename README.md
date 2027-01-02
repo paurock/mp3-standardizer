@@ -1,23 +1,27 @@
-# MP3 Standardizer, MP3 Renamer and MP3 Doctor
+# MP3 Standardizer, MP3 Renamer, Mixxx DB Doctor and MP3 Quality
 
-Tools that bring a music library to one standard (file names `Artist - Title.mp3`, clean ID3 tags, covers) and keep the Mixxx database in step with the files. Three programs are built from one core:
+Tools that bring a music library to one standard (file names `Artist - Title.mp3`, clean ID3 tags, covers) and keep the Mixxx database in step with the files. Four programs are built from one core. Three of them work on the files and the database:
 
-| | **MP3 Renamer** | **MP3 Doctor** | **MP3 Standardizer** |
+| | **MP3 Renamer** | **Mixxx DB Doctor** | **MP3 Standardizer** |
 |---|---|---|---|
 | For | anyone with MP3 files | Mixxx users | Mixxx users |
 | Standardizes names and tags on disk | yes | no | yes |
 | Checks and heals the Mixxx database | no | yes | yes |
 | Both steps in one run | | | yes |
-| Windows files | `mp3renamer_gui.exe`, `mp3renamer_cli.exe` | `mp3doctor_gui.exe`, `mp3doctor_cli.exe` | `mp3std_gui.exe`, `mp3std_cli.exe` |
-| Command | `mp3rename` | `mp3doctor` | `mp3std` |
+| Windows files | `mp3renamer_gui_X.Y.Z.exe`, `mp3renamer_cli_X.Y.Z.exe` | `mixxx_db_doctor_gui_X.Y.Z.exe`, `mixxx_db_doctor_cli_X.Y.Z.exe` | `mp3std_gui_X.Y.Z.exe`, `mp3std_cli_X.Y.Z.exe` |
+| Command | `mp3rename` | `mixxxdoctor` | `mp3std` |
 | Release tag | `renamer-vX.Y.Z` | `doctor-vX.Y.Z` | `vX.Y.Z` |
 | Data folder (Windows) | `%LOCALAPPDATA%\MP3Renamer` | `%LOCALAPPDATA%\MP3Standardizer` | `%LOCALAPPDATA%\MP3Standardizer` |
 
-Each program is installed and updated on its own; none needs the others. All have a window, a command line and the same language packs. A fix in the shared code reaches every program that uses it, because one commit builds all three releases.
+The fourth, **MP3 Quality**, lists tracks with a low bitrate and makes a web page with search links: `mp3quality_gui_X.Y.Z.exe`, `mp3quality_cli_X.Y.Z.exe`, the command `mp3quality`, the release tag `quality-vX.Y.Z`, the data folder `%LOCALAPPDATA%\MP3Quality`.
 
-MP3 Doctor works with the log of MP3 Standardizer and also reads the log of MP3 Renamer, so **MP3 Renamer and then MP3 Doctor** gives the same result as MP3 Standardizer.
+Releases also have the same files without a number in the name. They are for the automatic update.
 
-Current version: **1.3.0**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
+Each program is installed and updated on its own; none needs the others. All have a window, a command line and the same language packs. A fix in the shared code reaches every program that uses it, because one commit builds all four releases.
+
+Mixxx DB Doctor works with the log of MP3 Standardizer and also reads the log of MP3 Renamer, so **MP3 Renamer and then Mixxx DB Doctor** gives the same result as MP3 Standardizer.
+
+Current version: **1.4.0**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
 
 ---
 
@@ -30,11 +34,12 @@ Current version: **1.3.0**. Interface languages: English and Russian; [more can 
 ```shell
 python -m pip install .
 mp3rename gui      # standalone renamer
-mp3doctor gui      # checks and heals the Mixxx database
-mp3std gui         # both in one program
+mixxxdoctor gui      # checks and heals the Mixxx database
+mp3quality gui     # finds tracks with a low bitrate
+mp3std gui         # names and the database in one program
 ```
 
-Installing from source adds all three commands. The windows are designed for Windows; on other systems the command line is the main way to work.
+Installing from source adds all commands. The windows are designed for Windows; on other systems the command line is the main way to work.
 
 ---
 
@@ -49,18 +54,33 @@ mp3rename standardize "D:\Music\New" --preview
 mp3rename standardize "D:\Music\New"
 ```
 
-## MP3 Doctor
+## Mixxx DB Doctor
 
 1. Close Mixxx and wait until other programs finish with your files.
 2. Start the program. It checks the library at once and shows what it found.
 3. Click **Heal**.
 
 ```shell
-mp3doctor check
-mp3doctor heal --apply
+mixxxdoctor check
+mixxxdoctor heal --apply
 ```
 
 What it repairs is described in [Healing](#healing).
+
+---
+
+## MP3 Quality
+
+1. Choose the whole Mixxx library or a folder, and the bitrate: 320 kbit/s by default.
+2. Click **Find**. The list shows every track below it, the worst first. `~245 VBR` is the average of a variable bitrate.
+3. Click **Save as a web page…** and open the page. Choose where to search at the top and click a track.
+
+```shell
+mp3quality scan
+mp3quality scan "D:\Music" --below 256 --html list.html
+```
+
+It reads the bitrate of the file and cannot hear whether a 320 kbit/s file was made from a worse one.
 
 ---
 
@@ -166,7 +186,7 @@ The data folder has `events.log` with launches and window events; `mp3std doctor
 
 ## Healing
 
-**MP3 Doctor** (`mp3doctor check`, `mp3doctor heal --apply`), or **Check and heal an interrupted process** in MP3 Standardizer (`mp3std heal`), finds and repairs:
+**Mixxx DB Doctor** (`mixxxdoctor check`, `mixxxdoctor heal --apply`), or **Check and heal an interrupted process** in MP3 Standardizer (`mp3std heal`), finds and repairs:
 
 - steps interrupted by a crash, and temporary files left by it;
 - renames and merges that are in the log but not in the Mixxx database, from any number of earlier runs, including after you restore an older database;
@@ -174,6 +194,7 @@ The data folder has `events.log` with launches and window events; `mp3std doctor
 - the results of opening Mixxx too early: tracks marked as missing and duplicates added by its rescan. The original record with your cues, playlists, rating and history stays with its ID and gets the right path. If a duplicate has data of yours, the data is moved to the original record; if it is not clear what to keep, both stay and a conflict is reported.
 
 - files you moved by hand: they are found by the same name and size if there is exactly one match. Their metadata in Mixxx is not changed;
+- lost tracks whose file has another name and size: they are found by artist, title and length (up to 2 seconds of difference) if there is exactly one such file. Otherwise similar files are only listed;
 - wrong "missing" marks, second records of one file, rows that refer to missing tracks.
 
 It also lists what only you can decide: tracks whose files are nowhere to be found, tracks on a drive that is not connected, and files Mixxx does not know yet. **Read every MP3 file** (`--deep`) finds files without MP3 audio inside; it takes long on a large library.
@@ -216,7 +237,7 @@ mp3std heal [--apply]          # check and repair; only a check without --apply
 mp3std doctor                  # version and detected paths
 ```
 
-`mp3doctor` has `check`, `heal`, `info` and `gui`. `mp3rename` has `standardize`, `resume`, `doctor` and `gui`. Add `--help` for all options and `--json` for machine-readable output. Exit codes: `0` success, `1` error, `2` wrong arguments or refusal, `3` done with remarks. More in [AGENTS.md](AGENTS.md).
+`mixxxdoctor` has `check`, `heal`, `info` and `gui`. `mp3rename` has `standardize`, `resume`, `doctor` and `gui`. Add `--help` for all options and `--json` for machine-readable output. Exit codes: `0` success, `1` error, `2` wrong arguments or refusal, `3` done with remarks. More in [AGENTS.md](AGENTS.md).
 
 | Variable | Purpose |
 |---|---|

@@ -2,18 +2,21 @@
 # -*- coding: utf-8 -*-
 """Build the EXE files of all programs from the same source.
 
-  python packaging/build.py [standardizer] [renamer] [doctor]
+  python packaging/build.py [standardizer] [renamer] [doctor] [quality]
 
-Results go to dist/<program>, each with its SHA256SUMS.txt.
+Results go to dist/<program>, each with its SHA256SUMS.txt. The GUI and CLI files are also saved with
+the version in the name: people download these, and the automatic update needs the constant names.
 """
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from mp3standardizer import __version__  # noqa: E402
 from mp3standardizer.core import product  # noqa: E402
 from mp3standardizer.core.win_version import write_version_file  # noqa: E402
 
@@ -38,7 +41,15 @@ TARGETS = {
         (product.DOCTOR.cli_asset, 'packaging/entry_doctor_cli.py', 'command line', False),
         (product.DOCTOR.gui_asset, 'packaging/entry_doctor_gui.py', 'graphical interface', True),
         (product.DOCTOR.updater_asset, 'packaging/entry_doctor_updater.py', 'updater', False)),
+    product.QUALITY: (
+        (product.QUALITY.cli_asset, 'packaging/entry_quality_cli.py', 'command line', False),
+        (product.QUALITY.gui_asset, 'packaging/entry_quality_gui.py', 'graphical interface', True),
+        (product.QUALITY.updater_asset, 'packaging/entry_quality_updater.py', 'updater', False)),
 }
+
+
+def download_name(program, name):
+    return program.download_prefix + name[name.rindex('_'):]
 
 
 def build(program):
@@ -62,8 +73,13 @@ def build(program):
                 command += ['--exclude-module', module]
         subprocess.run(command + [os.path.join(ROOT, entry)], check=True, cwd=ROOT)
         built = os.path.join(dist, asset if os.name == 'nt' else name)
+        files = [built]
+        if asset != program.updater_asset:
+            files.append(os.path.join(dist, f'{download_name(program, name)}_{__version__}{os.path.splitext(built)[1] if os.name == "nt" else ""}'))
+            shutil.copy2(built, files[1])
         with open(built, 'rb') as f:
-            sums.append(f'{hashlib.sha256(f.read()).hexdigest()}  {os.path.basename(built)}')
+            digest = hashlib.sha256(f.read()).hexdigest()
+        sums += [f'{digest}  {os.path.basename(path)}' for path in files]
     with open(os.path.join(dist, 'SHA256SUMS.txt'), 'w', encoding='ascii', newline='\n') as f:
         f.write('\n'.join(sums) + '\n')
 
