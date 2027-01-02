@@ -3,12 +3,13 @@
 How agents and developers install and use the command line without a window. It works on Windows, Linux and macOS.
 
 - `mp3std`: MP3 Standardizer, works with the Mixxx library.
-- `mp3doctor`: MP3 Doctor, only checks and heals the Mixxx database; never renames files.
+- `mixxxdoctor` (formerly `mp3doctor`, which still works): Mixxx DB Doctor, only checks and heals the Mixxx database; never renames files.
 - `mp3rename`: MP3 Renamer, standalone; never reads or changes the Mixxx database.
+- `mp3quality`: MP3 Quality, lists tracks with a low bitrate; changes nothing.
 
 ## Installation
 
-On Windows without Python, download `mp3std_cli.exe`, `mp3renamer_cli.exe` (the `mp3rename` command) or `mp3doctor_cli.exe` (the `mp3doctor` command) from [Releases](https://github.com/paurock/mp3-standardizer/releases).
+On Windows without Python, download `mp3std_cli_X.Y.Z.exe`, `mp3renamer_cli_X.Y.Z.exe` (the `mp3rename` command), `mixxx_db_doctor_cli_X.Y.Z.exe` (`mixxxdoctor`) or `mp3quality_cli_X.Y.Z.exe` from [Releases](https://github.com/paurock/mp3-standardizer/releases).
 
 With Python 3.8+: `python -m pip install "git+https://github.com/paurock/mp3-standardizer"`, or from a copy of the repository:
 
@@ -16,7 +17,7 @@ With Python 3.8+: `python -m pip install "git+https://github.com/paurock/mp3-sta
 python -m pip install -e .
 mp3std --version
 mp3rename --version
-mp3doctor --version
+mixxxdoctor --version
 ```
 
 Without installation: `python -m mp3standardizer ...`, `python -m mp3standardizer.doctor ...` and `python -m mp3standardizer.renamer ...`.
@@ -26,7 +27,7 @@ Use `--lang en` (or `MP3STANDARDIZER_LANG=en`) for stable English output.
 ## Working for a user
 
 1. Ask the user to close Mixxx and to copy `mixxxdb.sqlite`. The programs make no copies.
-2. Show the changes first and wait for consent: `mp3std standardize PATH --preview --json`, `mp3doctor check --json`.
+2. Show the changes first and wait for consent: `mp3std standardize PATH --preview --json`, `mixxxdoctor check --json`.
 3. Then apply them: `mp3std run PATH --yes --json` (names and the Mixxx database) or `mp3rename standardize PATH --json` (names only).
 4. Do not add `--prefer-*` options by yourself: with them one of two files with the same name is deleted for good.
 5. Check the exit code and show the user what needs review.
@@ -52,9 +53,13 @@ Standardize MP3 names and tags (folders or files).
 
 Continue the latest interrupted run from the same file with its original options. `--list` only lists the runs, `--discard` forgets them.
 
-### `mp3doctor check`, `mp3doctor heal [--apply] [--yes]`, `mp3std heal [--apply] [--yes]`
+### `mixxxdoctor check`, `mixxxdoctor heal [--apply] [--yes]`, `mp3std heal [--apply] [--yes]`
 
-Check the log, the disk and the Mixxx database after an interruption, moved folders or a Mixxx rescan. Changes nothing without `--apply`. Options: `--deep` (read every MP3 file), `--no-scan`, `--db PATH`, `--log PATH`, `--json`. `mp3std heal` has the alias `check-and-heal`; `mp3doctor info` shows the version and paths.
+Check the log, the disk and the Mixxx database after an interruption, moved folders or a Mixxx rescan. Changes nothing without `--apply`. Options: `--deep` (read every MP3 file), `--no-scan`, `--db PATH`, `--log PATH`, `--json`. `mp3std heal` has the alias `check-and-heal`; `mixxxdoctor info` shows the version and paths.
+
+### `mp3quality scan [PATH...] [--below 320] [--html FILE] [--json]`
+
+List the MP3 files below a bitrate, the worst first: of the folders, or of the Mixxx library if no path is given. `--html` saves a page with a search link for each track. Mixxx may stay open.
 
 ### `mp3std update-db [options]`
 

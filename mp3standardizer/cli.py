@@ -214,7 +214,7 @@ def cmd_heal(args):
         print_json({'counts': counts, 'healthy': healer.is_healthy(diagnosis), 'applied': result is not None,
                     'db_error': diagnosis['db_error'], 'library': diagnosis['library'], 'result': result})
     if diagnosis['sessions'] and not args.json:
-        # MP3 Doctor repairs; the run itself is continued by the program that started it
+        # Mixxx DB Doctor repairs; the run itself is continued by the program that started it
         print('\n' + tr('To continue the interrupted run: {command} resume', command=product.STANDARDIZER.command))
     if result and result['db_error']:
         return EXIT_ERROR
@@ -307,7 +307,7 @@ def cmd_gui(args):
 
 
 def add_heal_options(p, can_apply=False):
-    """Options of `mp3std heal`, `mp3doctor check` and `mp3doctor heal`."""
+    """Options of `mp3std heal`, `mixxxdoctor check` and `mixxxdoctor heal`."""
     if can_apply:
         p.add_argument('--apply', action='store_true', help=tr('apply the changes (preview otherwise)'))
         p.add_argument('--yes', action='store_true', help=tr('do not ask for confirmation (for scripts)'))

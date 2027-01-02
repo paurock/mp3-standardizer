@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""MP3 Doctor: the database against the files without the log, and the separate program."""
+"""Mixxx DB Doctor: the database against the files without the log, and the separate program."""
 import json
 import os
 import shutil
@@ -90,10 +90,123 @@ class AuditTests(test_heal.LibraryCase):
         self.assertTrue([p for p in damaged if 'bad.mp3' in p])
         self.assertFalse([p for p in damaged if 'good.mp3' in p])
 
+    def replace_file(self, old, new, artist='Artist', title='Song One', seconds=10):
+        """The track is now another file: other name, size and sound data."""
+        os.remove(os.path.join(self.music, old))
+        make_mp3(os.path.join(self.music, new), artist, title, 77, kbps=192, seconds=seconds)
+
+    def set_track(self, artist, title, duration):
+        self.sql('UPDATE library SET artist=?, title=?, duration=? WHERE id=1', artist, title, duration)
+        self.sql('UPDATE track_locations SET fs_deleted=1 WHERE id=1')
+
+    def test_lost_track_is_found_by_artist_title_and_length(self):
+        for artist, title, new_artist, new_title, name in (
+                ('Artist feat. Guest', 'Song One (Original Mix)', 'Artist', 'Song One', 'Artist - Song One.mp3'),
+                ('Kino', 'Gruppa krovi', '\u041a\u0438\u043d\u043e', '\u0413\u0440\u0443\u043f\u043f\u0430 '
+                 '\u043a\u0440\u043e\u0432\u0438', '\u041a\u0438\u043d\u043e - \u0413\u0440\u0443\u043f\u043f\u0430 '
+                 '\u043a\u0440\u043e\u0432\u0438.mp3')):
+            with self.subTest(title=title):
+                self.tearDown()
+                self.doCleanups()
+                self.setUp()
+                self.set_track(artist, title, 10.4)
+                self.replace_file('one.mp3', name, new_artist, new_title)
+                found = self.counts()
+                self.assertEqual((found['renamed'], found['missing'], found['database']['update']), (1, 0, 1))
+                self.heal()
+                self.assertEqual(self.paths()[1], '90s/' + name)
+                self.assert_user_data_kept()
+                self.assertEqual(self.sql('SELECT title FROM library WHERE id=1'), [(title,)])
+                self.assertEqual(self.sql('SELECT fs_deleted FROM track_locations WHERE id=1'), [(0,)])
+                before = self.dump()
+                self.assertTrue(heal.is_healthy(heal.diagnose(self.db, self.log)))
+                self.heal()
+                self.assertEqual(self.dump(), before)
+
+    def test_lost_track_that_mixxx_has_added_again(self):
+        self.set_track('Artist', 'Song One', 10.0)
+        self.replace_file('one.mp3', 'new.mp3')
+        folder = mx.to_db_path(self.music)
+        self.sql('INSERT INTO track_locations (id, location, filename, directory, filesize, fs_deleted, '
+                 'needs_verification) VALUES (9, ?, ?, ?, ?, 0, 0)', folder + '/new.mp3', 'new.mp3', folder,
+                 os.path.getsize(os.path.join(self.music, 'new.mp3')))
+        self.sql("INSERT INTO library (id, location, artist, title, duration) VALUES (9, 9, 'Artist', 'Song One', 10.0)")
+        self.heal()
+        self.assertEqual(self.paths()[1], '90s/new.mp3')
+        self.assertNotIn(9, self.paths())
+        self.assert_user_data_kept()
+        self.assertTrue(heal.is_healthy(heal.diagnose(self.db, self.log)))
+
+    def test_lost_track_after_a_logged_rename(self):
+        """The log knows the new name, but the file was replaced by another copy since then."""
+        self.standardize()
+        self.sql('UPDATE library SET duration=10.0, artist=?, title=? WHERE id=1', 'Artist', 'Song One')
+        os.remove(os.path.join(self.music, 'Artist - Song One.mp3'))
+        make_mp3(os.path.join(self.music, 'Artist - Song One (new).mp3'), 'Artist', 'Song One', 78, kbps=192)
+        self.heal()
+        self.assertEqual(self.paths()[1], '90s/Artist - Song One (new).mp3')
+        self.assert_user_data_kept()
+        self.assertTrue(heal.is_healthy(heal.diagnose(self.db, self.log)))
+
+    def test_doubtful_matches_are_only_listed(self):
+        self.set_track('Artist', 'Song One', 10.0)
+        self.replace_file('one.mp3', 'Artist - Song One.mp3', seconds=20)       # another length
+        shutil.copy(os.path.join(self.music, 'two.mp3'), os.path.join(self.music, 'Artist - Song One (Remix).mp3'))
+        diagnosis = heal.diagnose(self.db, self.log)
+        self.assertEqual(heal.counts(diagnosis)['missing'], 1)
+        self.assertIn('check it yourself: ' + os.path.join(self.music, 'Artist - Song One.mp3'),
+                      heal.format_diagnosis(diagnosis))
+        before = self.dump()
+        self.heal()
+        self.assertEqual(self.dump(), before)
+        # two equal candidates: the program does not choose
+        for name in ('a.mp3', 'b.mp3'):
+            make_mp3(os.path.join(self.music, name), 'Artist', 'Song One', name, kbps=192)
+        self.sql("UPDATE library SET title='Song One' WHERE id=1")
+        for name in ('a.mp3', 'b.mp3'):
+            os.rename(os.path.join(self.music, name), os.path.join(self.music, 'Song One ' + name))
+        self.assertEqual(self.counts()['missing'], 1)
+
+    def test_copies_in_two_folders_keep_their_records(self):
+        """The file was standardized elsewhere, and its copies are in two library folders."""
+        source, other = os.path.join(self.dir, 'source'), os.path.join(self.root, 'Set')
+        os.makedirs(source)
+        os.makedirs(other)
+        make_mp3(os.path.join(source, 'Raw - Name.mp3'), 'Raw', 'name', 91)
+        self.standardize(source)
+        for folder in (self.music, other):
+            shutil.copy(os.path.join(source, 'Raw - Name.mp3'), folder)
+        for number, folder in ((21, self.music), (22, other)):
+            self.sql('INSERT INTO track_locations (id, location, filename, directory, filesize, fs_deleted, '
+                     'needs_verification) VALUES (?, ?, ?, ?, ?, 0, 0)', number, mx.to_db_path(folder) + '/Raw - Name.mp3',
+                     'Raw - Name.mp3', mx.to_db_path(folder), os.path.getsize(os.path.join(folder, 'Raw - Name.mp3')))
+            self.sql("INSERT INTO library (id, location, artist, title) VALUES (?, ?, 'Raw', 'Name')", number, number)
+        shutil.rmtree(source)
+        for _ in range(2):
+            self.heal()
+            self.assertEqual((self.paths()[21], self.paths()[22]), ('90s/Raw - Name.mp3', 'Set/Raw - Name.mp3'))
+
+    def test_two_files_that_differ_only_in_letter_case(self):
+        make_mp3(os.path.join(self.music, 'ONE.mp3'), 'Other', 'Other', 55)
+        if len(os.listdir(self.music)) == 3:
+            self.skipTest('this disk ignores the letter case')
+        self.sql('UPDATE track_locations SET fs_deleted=1 WHERE id=1')
+        self.heal()
+        self.assertEqual(self.paths()[1], '90s/one.mp3')
+        self.assertEqual(self.sql('SELECT fs_deleted FROM track_locations WHERE id=1'), [(0,)])
+
+    def test_letter_case_of_a_track_marked_as_missing(self):
+        self.sql('UPDATE track_locations SET fs_deleted=1 WHERE id=1')
+        os.rename(os.path.join(self.music, 'one.mp3'), os.path.join(self.music, 'tmp'))
+        os.rename(os.path.join(self.music, 'tmp'), os.path.join(self.music, 'ONE.mp3'))
+        self.heal()
+        self.assertEqual(self.paths()[1], '90s/ONE.mp3')
+        self.assertTrue(heal.is_healthy(heal.diagnose(self.db, self.log)))
+
 
 class SharedLogTests(test_heal.LibraryCase):
     def test_files_renamed_by_the_standalone_renamer(self):
-        """MP3 Renamer first, MP3 Doctor second: the same result as with MP3 Standardizer."""
+        """MP3 Renamer first, Mixxx DB Doctor second: the same result as with MP3 Standardizer."""
         base = os.path.join(self.dir, 'apps')
         variables = {'LOCALAPPDATA': base, 'XDG_DATA_HOME': base, 'HOME': base, 'USERPROFILE': base}
         with mock.patch.dict(os.environ, variables):
@@ -139,7 +252,7 @@ class ProgramTests(test_heal.LibraryCase):
         self.assertEqual(out.returncode, 0, out.stderr + out.stdout)
         self.assertEqual(self.paths(), self.expected())
         self.assertIn('Everything is in order', self.run_doctor('check').stdout)
-        self.assertTrue(self.run_doctor('info').stdout.startswith('mp3doctor '))
+        self.assertTrue(self.run_doctor('info').stdout.startswith('mixxxdoctor '))
 
     def test_works_beside_the_window_of_the_standardizer(self):
         self.addCleanup(product.activate, product.STANDARDIZER)

@@ -126,7 +126,7 @@ footer{margin-top:64px;padding-top:24px;border-top:1px solid #1e2a5e;color:var(-
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
-<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "SoftwareApplication", "name": "MP3 Standardizer", "description": "Renames MP3 files, cleans up tags and updates the Mixxx database, keeping cues and playlists.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows, Linux, macOS", "url": "https://paurock.github.io/mp3-standardizer/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@type": "SoftwareApplication", "name": "MP3 Renamer", "description": "Renames MP3 files in bulk and cleans up their tags.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows, Linux, macOS", "url": "https://paurock.github.io/mp3-standardizer/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@type": "SoftwareApplication", "name": "MP3 Doctor", "description": "Checks and repairs the Mixxx database after files were moved or renamed.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows, Linux, macOS", "url": "https://paurock.github.io/mp3-standardizer/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "SoftwareApplication", "name": "MP3 Standardizer", "description": "Renames MP3 files, cleans up tags and updates the Mixxx database, keeping cues and playlists.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows, Linux, macOS", "url": "https://paurock.github.io/mp3-standardizer/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@type": "SoftwareApplication", "name": "MP3 Renamer", "description": "Renames MP3 files in bulk and cleans up their tags.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows, Linux, macOS", "url": "https://paurock.github.io/mp3-standardizer/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@type": "SoftwareApplication", "name": "Mixxx DB Doctor", "description": "Checks and repairs the Mixxx database after files were moved or renamed.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows, Linux, macOS", "url": "https://paurock.github.io/mp3-standardizer/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@type": "SoftwareApplication", "name": "MP3 Quality", "description": "Finds tracks with a low bitrate and makes a web page with a search link for each of them.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows, Linux, macOS", "url": "https://paurock.github.io/mp3-standardizer/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}]}</script>
 </head>
 <body>
 <header class="sky">
@@ -164,7 +164,7 @@ footer{margin-top:64px;padding-top:24px;border-top:1px solid #1e2a5e;color:var(-
       </div>
     </div>
     <div class="unix" id="unix" hidden>
-      <p data-t="unix1">There are no ready-made files for these systems yet. You need Python 3.8 or newer; one command installs all three programs:</p>
+      <p data-t="unix1">There are no ready-made files for these systems yet. You need Python 3.8 or newer; one command installs all the programs:</p>
       <div class="command"><code id="pip">python3 -m pip install "git+https://github.com/paurock/mp3-standardizer"</code><button type="button" data-copy="pip" data-t="copy">Copy</button></div>
       <p data-t="unix2">The windows also need Tkinter (on Ubuntu and Debian it is the package python3-tk). They are designed for Windows and look simpler here. Everything works from the command line too.</p>
     </div>
@@ -183,11 +183,18 @@ footer{margin-top:64px;padding-top:24px;border-top:1px solid #1e2a5e;color:var(-
       <small class="windows"></small><p class="unix-only" hidden><span data-t="start">To start:</span> <code>mp3rename gui</code></p></div>
     </article>
     <article class="program" data-program="doctor">
-      <div><h3>MP3 Doctor</h3>
+      <div><h3>Mixxx DB Doctor</h3>
       <p data-t="doc">Compares the Mixxx database with the files and repairs it: finds moved and renamed tracks, removes duplicates left by a rescan.</p>
       <p class="for" data-t="doc_for">For when Mixxx has lost your tracks</p></div>
       <div><a class="main-button windows" href="https://github.com/paurock/mp3-standardizer/releases" data-t="download">Download</a>
-      <small class="windows"></small><p class="unix-only" hidden><span data-t="start">To start:</span> <code>mp3doctor gui</code></p></div>
+      <small class="windows"></small><p class="unix-only" hidden><span data-t="start">To start:</span> <code>mixxxdoctor gui</code></p></div>
+    </article>
+    <article class="program" data-program="quality">
+      <div><h3>MP3 Quality</h3>
+      <p data-t="qua">Finds tracks with a low bitrate and makes a web page where every track is a search link, so you can replace it with a better one.</p>
+      <p class="for" data-t="qua_for">For a Mixxx library or any folder</p></div>
+      <div><a class="main-button windows" href="https://github.com/paurock/mp3-standardizer/releases" data-t="download">Download</a>
+      <small class="windows"></small><p class="unix-only" hidden><span data-t="start">To start:</span> <code>mp3quality gui</code></p></div>
     </article>
     <p class="older"><a href="https://github.com/paurock/mp3-standardizer/releases" data-t="older">Older versions</a></p>
   </div>
@@ -207,7 +214,7 @@ footer{margin-top:64px;padding-top:24px;border-top:1px solid #1e2a5e;color:var(-
       <div><dt data-t="q1">How do I rename many MP3 files at once?</dt><dd data-t="q1d">Choose a folder in MP3 Renamer and click one button. All files get names like “Artist - Title.mp3”, and the tags are filled in.</dd></div>
       <div><dt data-t="q2">How do I remove site ads from track names and tags?</dt><dd data-t="q2d">The program removes web addresses, extra numbers and underscores from the file name, the artist and the title by itself.</dd></div>
       <div><dt data-t="q3">How do I rename tracks without losing cues in Mixxx?</dt><dd data-t="q3d">Use MP3 Standardizer: it renames the files and updates their paths in the Mixxx library, so cues, loops, BPM and playlists stay.</dd></div>
-      <div><dt data-t="q4">Mixxx does not see my tracks after I moved a folder. What now?</dt><dd data-t="q4d">Close Mixxx and start MP3 Doctor. It finds the files in the new place and repairs the library.</dd></div>
+      <div><dt data-t="q4">Mixxx does not see my tracks after I moved a folder. What now?</dt><dd data-t="q4d">Close Mixxx and start Mixxx DB Doctor. It finds the files in the new place and repairs the library.</dd></div>
       <div><dt data-t="k3">Does the sound change?</dt><dd data-t="k3d">No, only the name, tags and cover do. The program checks this for every file.</dd></div>
       <div><dt data-t="k4">Is my music uploaded anywhere?</dt><dd data-t="k4d">No. To find the album and cover, the artist and title are sent to online music catalogs; this can be turned off.</dd></div>
       <div><dt data-t="k5">What if two files get the same name?</dt><dd data-t="k5d">The program asks which one to keep. If you merge them, the other file is deleted for good.</dd></div>
@@ -257,17 +264,18 @@ const RU = {
  lead:'Программа приводит имена MP3-файлов к одному виду, чистит теги и сообщает Mixxx, где теперь лежат файлы. Метки, плейлисты и рейтинг остаются при треках.',
  nav_guide:'Инструкция', download:'Скачать', free:'Бесплатно, без рекламы, с открытым кодом',
  choose:'Бесплатные полезные программы для диджеев', unix:'Linux и macOS',
- unix1:'Готовых файлов для этих систем пока нет. Нужен Python 3.8 или новее, одна команда установит все три программы:',
+ unix1:'Готовых файлов для этих систем пока нет. Нужен Python 3.8 или новее, одна команда установит все программы:',
  unix2:'Для окон также нужен Tkinter (в Ubuntu и Debian это пакет python3-tk). Окна рассчитаны на Windows и здесь выглядят проще. Всё работает и из командной строки.',
  copy:'Копировать', start:'Запуск:',
  std:'Делает всё за один проход: приводит в порядок имена и теги, затем обновляет базу Mixxx.', std_for:'Для тех, кто играет в Mixxx',
  ren:'Только имена и теги: «Исполнитель - Название.mp3», без рекламы и лишних символов, с альбомом, годом, жанром и обложкой.', ren_for:'Для любой музыкальной коллекции, Mixxx не нужен',
  doc:'Сверяет базу Mixxx с файлами и исправляет её: находит перенесённые и переименованные треки, убирает дубли после пересканирования.', doc_for:'Если Mixxx потерял ваши треки',
+ qua:'Находит треки с низким битрейтом и создаёт веб-страницу, где каждый трек — ссылка на поиск: так его легко заменить на лучший.', qua_for:'Для библиотеки Mixxx или любой папки',
  older:'Старые версии', guide:'Как установить и начать', know:'Вопросы и ответы',
  q1:'Как массово переименовать MP3?', q1d:'Выберите папку в MP3 Renamer и нажмите одну кнопку. Все файлы получат имена вида «Исполнитель - Название.mp3», а теги заполнятся.',
  q2:'Как убрать рекламу сайтов из названий и тегов?', q2d:'Программа сама удаляет адреса сайтов, лишние цифры и подчёркивания из имени файла, исполнителя и названия.',
  q3:'Как переименовать треки и не потерять метки в Mixxx?', q3d:'Возьмите MP3 Standardizer: он переименует файлы и обновит пути в библиотеке Mixxx. Метки, лупы, BPM и плейлисты останутся.',
- q4:'Mixxx не видит треки после переноса папки. Что делать?', q4d:'Закройте Mixxx и запустите MP3 Doctor. Он найдёт файлы на новом месте и исправит библиотеку.',
+ q4:'Mixxx не видит треки после переноса папки. Что делать?', q4d:'Закройте Mixxx и запустите Mixxx DB Doctor. Он найдёт файлы на новом месте и исправит библиотеку.',
  k3:'Меняется ли звук?', k3d:'Нет, меняются только имя, теги и обложка. Программа проверяет это у каждого файла.',
  k4:'Загружается ли куда-то моя музыка?', k4d:'Нет. Чтобы найти альбом и обложку, в музыкальные каталоги отправляются исполнитель и название; это можно отключить.',
  k5:'А если два файла получат одно имя?', k5d:'Программа спросит, какой оставить. При слиянии второй файл удаляется навсегда.',
@@ -295,7 +303,7 @@ $$('[data-t]').forEach(e => EN[e.dataset.t] = e.textContent);
 
 const store = {get(k){try{return localStorage.getItem(k)}catch{return null}}, set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 const press = (group, key, value) => $$(group+' button').forEach(b => b.setAttribute('aria-pressed', b.dataset[key] === value));
-let T = EN, files = {std:{}, renamer:{}, doctor:{}}, status = '';
+let T = EN, files = {std:{}, renamer:{}, doctor:{}, quality:{}}, status = '';
 
 function draw(){
   $$('[data-program]').forEach(p => {
@@ -357,9 +365,9 @@ $$('[data-copy]').forEach(b => b.onclick = async () => {
 // The links always lead to the newest version: GitHub is asked at each visit. Without an
 // answer they lead to the list of releases, never to an old file.
 fetch('https://api.github.com/repos/'+REPO+'/releases?per_page=30').then(r => r.ok ? r.json() : []).then(list => {
-  for (const [key, tag, asset] of [['std',/^v(\d.*)/,'mp3std_gui.exe'],['renamer',/^renamer-v(\d.*)/,'mp3renamer_gui.exe'],['doctor',/^doctor-v(\d.*)/,'mp3doctor_gui.exe']])
+  for (const [key, tag, asset] of [['std',/^v(\d.*)/,/^mp3std_gui/],['renamer',/^renamer-v(\d.*)/,/^mp3renamer_gui/],['doctor',/^doctor-v(\d.*)/,/^(mp3doctor|mixxx_db_doctor)_gui/],['quality',/^quality-v(\d.*)/,/^mp3quality_gui/]])
     for (const r of list) {
-      const m = tag.exec(r.tag_name), a = m && !r.draft && !r.prerelease && r.assets.find(a => a.name === asset);
+      const m = tag.exec(r.tag_name), a = m && !r.draft && !r.prerelease && r.assets.filter(a => asset.test(a.name)).sort((a, b) => b.name.includes(m[1]) - a.name.includes(m[1]))[0];
       if (a) { files[key] = {v:m[1], url:a.browser_download_url, size:a.size}; break; }
     }
   draw();

@@ -428,6 +428,8 @@ class _Planner:
             else:
                 found[candidate_key] = (candidate, event)
         mode = 'same_dir'
+        if not found and not mismatches and exists and any(self.has_audio(path, e) for e in events):
+            return {'kind': 'none'}     # its own file is here; the same file in another folder is a copy
         if not found and self.scan_library:
             mode = 'other_dir'
             for event in events:
