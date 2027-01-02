@@ -57,6 +57,10 @@ The scripts in the repository root (`standardize_names.py`, `mixxx_path_updater.
 
 In the code, wrap interface text in `tr('Found: {count}', count=n)` with a literal string, not an f-string. Mark module-level constants with `N_()` and call `tr()` when showing them. Then run `python tools/i18n_tool.py update ru` and translate the new messages.
 
+## Website
+
+The site is `docs/index.html`, without a build step; GitHub Pages serves the `docs` folder of `main`. The beginner's guide is only in `docs/guide.en.md` and `docs/guide.ru.md`: GitHub shows these files and the site reads the same ones, so edit them there and do not copy the text. The download links ask GitHub for the newest release by themselves.
+
 ## Releasing
 
 Update the version in `pyproject.toml` and `mp3standardizer/__init__.py` and the changelog. **Merging a new version into `main` releases it**: if the version has no tag yet, the workflow builds and tests the three programs, creates the tags and publishes three releases: `vX.Y.Z` (MP3 Standardizer), `renamer-vX.Y.Z` (MP3 Renamer) and `doctor-vX.Y.Z` (MP3 Doctor). Other merges publish nothing. The release text is the section of the version in `CHANGELOG.md`. Pull requests that change `packaging/`, the version or the release workflow build and test the EXE files without publishing. Locally: `python packaging/build.py`.
