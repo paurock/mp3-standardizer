@@ -134,6 +134,17 @@ class LibraryCase(unittest.TestCase):
 
 
 class CatchUpTests(LibraryCase):
+    def test_library_roots_keep_the_letter_case(self):
+        con = sqlite3.connect(self.db)
+        con.execute('DELETE FROM directories')
+        con.executemany('INSERT INTO directories (directory) VALUES (?)',
+                        [('F:\\Music',), ('f:/music/',), ('G:/',)])
+        con.commit()
+        con.close()
+        library = mx.MixxxLibrary(self.db)
+        self.addCleanup(library.close)
+        self.assertEqual(library.roots(), ['F:/Music/', 'G:/'])
+
     def test_update_is_idempotent_and_leaves_no_copies(self):
         self.standardize()
         self.assertEqual(self.update()['applied'], 3)

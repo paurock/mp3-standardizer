@@ -50,11 +50,19 @@ class WindowTests(unittest.TestCase):
 
     def open_pipeline(self):
         root = tk.Tk()
+        self.addCleanup(self.close_root, root)
         app = pipeline_app.PipelineApp(root)
         app.source_type, app.source_folder = 'folder', self.music
         app.online_var.set(False)
         app._rescan_source()
         return root, app
+
+    @staticmethod
+    def close_root(root):
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass  # closed by the test
 
     def wait(self, root, app):
         deadline = time.time() + 20
@@ -139,11 +147,12 @@ class WindowTests(unittest.TestCase):
         root.update()
         if root.state() != 'iconic':
             self.skipTest('the display cannot minimize windows')
-        seen = []
+        seen, deadline = [], time.time() + 10
 
         def answer():
             dialog = root.grab_current()
-            if dialog is None:
+            # macOS animates the restoring
+            if dialog is None or (root.state() != 'normal' and time.time() < deadline):
                 root.after(50, answer)
                 return
             root.update()
@@ -170,8 +179,7 @@ class WindowTests(unittest.TestCase):
                 root.iconify()
                 root.update()
                 window_state.bring_to_front(root)
-                root.update()
-                self.assertEqual(root.state(), state)
+                self.pump(root, lambda: root.state() == state, 5)
         app._on_close()
 
     def test_stop_button(self):

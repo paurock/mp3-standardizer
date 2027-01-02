@@ -179,7 +179,7 @@ class WindowTests(InstanceCase):
             minimized += self.window() == 'minimized'
             second = self.launch(WINDOW)
             self.assertEqual(second.wait(30), 0)
-            self.assertEqual(self.window(), 'normal')
+            self.wait_for(lambda: self.window() == 'normal', 5)
             self.assertIsNone(first.poll())
             self.assertEqual(ins.status()['pid'], pid)
         if sys.platform == 'win32':

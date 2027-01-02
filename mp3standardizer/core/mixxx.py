@@ -107,7 +107,11 @@ class MixxxDB:
             raise RuntimeError(self.error or tr('Mixxx database is unavailable'))
 
     def roots(self):
-        """Library roots: from directories, otherwise from the track_locations folders."""
+        """Library roots: from directories, otherwise from the track_locations folders.
+
+        The letter case is kept: paths found under a root go to the database, and
+        Mixxx compares them case-sensitively.
+        """
         if self._roots is not None:
             return self._roots
         self._ensure_con()
@@ -116,7 +120,7 @@ class MixxxDB:
             for r in self.con.execute("SELECT directory FROM directories"):
                 p = r[0]
                 if p:
-                    k = norm_key(p)
+                    k = str(p).replace('\\', '/')
                     if not k.endswith('/'):
                         k += '/'
                     roots.append(k)
@@ -125,7 +129,7 @@ class MixxxDB:
         if not roots:
             try:
                 for r in self.con.execute("SELECT DISTINCT directory FROM track_locations WHERE directory IS NOT NULL AND directory != ''"):
-                    k = norm_key(r[0])
+                    k = str(r[0]).replace('\\', '/')
                     # drive root, for example f:/
                     if len(k) >= 2 and k[1] == ':':
                         # use the common drive root so that new folders match too
@@ -136,8 +140,8 @@ class MixxxDB:
         seen = set()
         out = []
         for r in roots:
-            if r not in seen:
-                seen.add(r)
+            if norm_key(r) not in seen:
+                seen.add(norm_key(r))
                 out.append(r)
         self._roots = out
         return out
