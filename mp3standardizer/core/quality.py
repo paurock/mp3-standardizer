@@ -219,7 +219,8 @@ def quality_text(track):
 
 
 def length_text(seconds):
-    return f'{int(seconds) // 60}:{int(seconds) % 60:02d}'
+    seconds = round(seconds)
+    return f'{seconds // 60}:{seconds % 60:02d}'
 
 
 def summary(result):
@@ -266,8 +267,9 @@ def save_web_page(result, path):
 
 
 def save_json(result, path):
-    """The list for other programs: [{"artist", "title", "file", "path"}]."""
-    rows = [{'artist': t['artist'], 'title': t['title'], 'file': os.path.basename(t['path']), 'path': t['path']}
+    """The list for other programs: [{"artist", "title", "duration", "file", "path"}]."""
+    rows = [{'artist': t['artist'], 'title': t['title'], 'duration': length_text(t['duration']),
+             'file': os.path.basename(t['path']), 'path': t['path']}
             for t in result['tracks']]
     text = json.dumps(rows, ensure_ascii=False, indent=2) + '\n'
     fs.write_file_atomic(path, text.encode('utf-8', 'replace'), fs.temp_path_beside(path))

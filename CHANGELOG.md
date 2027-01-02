@@ -6,7 +6,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 
 ### Added
 
-- MP3 Quality Checker saves the list as JSON too: artist, title, file name and path. The button is next to **Save as a web page…**.
+- MP3 Quality Checker saves the list as JSON too: artist, title, length, file name and path. The button is next to **Save as a web page…**.
 
 ## [1.4.1] - 2027-01-02
 

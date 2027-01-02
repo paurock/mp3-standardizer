@@ -108,7 +108,7 @@ class QualityTests(test_heal.LibraryCase):
         path = os.path.join(self.dir, 'list.json')
         quality.save_json(quality.scan([self.music], 192), path)
         with open(path, encoding='utf-8') as f:
-            self.assertEqual(json.load(f), [{'artist': 'Artist', 'title': 'Song one', 'file': 'one.mp3',
+            self.assertEqual(json.load(f), [{'artist': 'Artist', 'title': 'Song one', 'duration': '0:10', 'file': 'one.mp3',
                                              'path': os.path.join(self.music, 'one.mp3')}])
 
     def test_command_line(self):
