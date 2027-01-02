@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Which program is running: MP3 Renamer, Mixxx DB Doctor, MP3 Standardizer (both together) or MP3 Quality.
+"""Which program is running: MP3 Renamer, Mixxx DB Doctor, MP3 Standardizer (both together) or MP3 Quality Checker.
 
 All are built from the same core, so a fix in the core reaches every program that
 uses it. They are released and installed separately: each has its own EXE names and
 release tags. Mixxx DB Doctor works with the data folder (log) of MP3 Standardizer but
-has its own window and settings; MP3 Renamer and MP3 Quality share nothing.
+has its own window and settings; MP3 Renamer and MP3 Quality Checker share nothing.
 """
 import re
 
@@ -39,7 +39,7 @@ RENAMER = Product('renamer', 'MP3 Renamer', 'mp3rename', 'MP3Renamer',
 DOCTOR = Product('doctor', 'Mixxx DB Doctor', 'mixxxdoctor', 'MP3Standardizer',
                  r'^doctor-[vV]?(\d.*)$', 'mp3doctor', 'doctor', 'doctor_settings.json',
                  'mixxx_db_doctor')    # called MP3 Doctor before 1.4.0
-QUALITY = Product('quality', 'MP3 Quality', 'mp3quality', 'MP3Quality',
+QUALITY = Product('quality', 'MP3 Quality Checker', 'mp3quality', 'MP3Quality',
                   r'^quality-[vV]?(\d.*)$', 'mp3quality')
 ALL = (STANDARDIZER, RENAMER, DOCTOR, QUALITY)
 

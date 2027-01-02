@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""MP3 Quality: measuring the bitrate, the list and the web page."""
+"""MP3 Quality Checker: measuring the bitrate, the list and the web page."""
 import json
 import os
 import re
@@ -54,6 +54,26 @@ class QualityTests(test_heal.LibraryCase):
         self.assertTrue(without_header['vbr'])
         self.assertAlmostEqual(without_header['bitrate'], 220, delta=6)
 
+    def test_variable_bitrate_is_compared_by_quality(self):
+        for average, limits in ((250, []), (242, []), (230, [320]), (195, [320, 256]), (150, [320, 256, 192]),
+                                (90, [320, 256, 192, 128])):
+            same = quality.constant_equivalent(average, True)
+            self.assertEqual([n for n in quality.LIMITS if same < n], limits, average)
+        for kbps in quality.LIMITS:
+            self.assertEqual([n for n in quality.LIMITS if quality.constant_equivalent(kbps * 0.99, False) < n],
+                             [n for n in quality.LIMITS if n > kbps])
+        # a quiet track made with LAME -V0: the average is low, the quality is the best
+        frame = bytearray(mpeg_audio(3, 128, 0.03))
+        for level, mode, listed in ((97, 4, 0), (78, 4, 1), (97, 2, 1)):     # -V0, -V2, average bitrate mode
+            header = b'Xing' + struct.pack('>III', 15, round(10 * 44100 / 1152), 0) + bytes(100)
+            header += struct.pack('>I', level) + b'LAME3.100' + bytes([mode])
+            frame[36:36 + len(header)] = header
+            folder = os.path.join(self.dir, f'vbr{level}{mode}')
+            os.mkdir(folder)
+            with open(os.path.join(folder, 'a.mp3'), 'wb') as f:
+                f.write(bytes(frame) + mpeg_audio(1, 192, 5) + mpeg_audio(2, 256, 5))
+            self.assertEqual(len(quality.scan([folder])['tracks']), listed, (level, mode))
+
     def test_library_and_folder(self):
         before = self.dump()
         self.sql("UPDATE library SET artist='DJ', title='From Mixxx' WHERE id=1")
@@ -82,7 +102,7 @@ class QualityTests(test_heal.LibraryCase):
         self.assertEqual(page.count('</script>'), 1)
         data = json.loads(re.search(r'const DATA = (.*);\n', page).group(1))
         self.assertEqual(data['rows'][0]['a'], '</script><b>')
-        self.assertEqual([r['k'] for r in data['rows']], [128, 192])
+        self.assertEqual([r['q'] for r in data['rows']], ['128', '192'])
 
     def test_command_line(self):
         page = os.path.join(self.dir, 'list.html')

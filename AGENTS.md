@@ -5,7 +5,7 @@ How agents and developers install and use the command line without a window. It 
 - `mp3std`: MP3 Standardizer, works with the Mixxx library.
 - `mixxxdoctor` (formerly `mp3doctor`, which still works): Mixxx DB Doctor, only checks and heals the Mixxx database; never renames files.
 - `mp3rename`: MP3 Renamer, standalone; never reads or changes the Mixxx database.
-- `mp3quality`: MP3 Quality, lists tracks with a low bitrate; changes nothing.
+- `mp3quality`: MP3 Quality Checker, lists tracks with a low bitrate; changes nothing.
 
 ## Installation
 

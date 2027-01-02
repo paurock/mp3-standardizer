@@ -27,7 +27,7 @@ Open an issue with the program name and version (`--version`), the Python versio
 - `mp3standardizer/cli_common.py`: command-line code shared by both programs; `cli.py` is `mp3std`.
 - `mp3standardizer/renamer/`: entry points of MP3 Renamer. **It must not import the Mixxx modules, directly or indirectly.** `tests/test_renamer.py` checks this, and the build excludes them.
 - `mp3standardizer/doctor/`: entry points of Mixxx DB Doctor; its window is `ui/doctor_app.py`. Its EXE files for the automatic update are still called `mp3doctor_*.exe` and its tags `doctor-v*`: version 1.3.0 looks for them.
-- `mp3standardizer/quality/`: entry points of MP3 Quality; the work is in `core/quality.py`, the window in `ui/quality_app.py`.
+- `mp3standardizer/quality/`: entry points of MP3 Quality Checker; the work is in `core/quality.py`, the window in `ui/quality_app.py`.
 - `mp3standardizer/ui/`: Tkinter windows.
 - `mp3standardizer/i18n.py`, `locales/`: languages.
 - `packaging/`: EXE build.
@@ -64,7 +64,7 @@ The site is `docs/index.html`, without a build step; GitHub Pages serves the `do
 
 ## Releasing
 
-Update the version in `pyproject.toml` and `mp3standardizer/__init__.py` and the changelog. **Merging a new version into `main` releases it**: if the version has no tag yet, the workflow builds and tests the four programs, creates the tags and publishes four releases: `vX.Y.Z` (MP3 Standardizer), `renamer-vX.Y.Z` (MP3 Renamer), `doctor-vX.Y.Z` (Mixxx DB Doctor) and `quality-vX.Y.Z` (MP3 Quality). Other merges publish nothing. The release text is the section of the version in `CHANGELOG.md`. Pull requests that change `packaging/`, the version or the release workflow build and test the EXE files without publishing. Locally: `python packaging/build.py`.
+Update the version in `pyproject.toml` and `mp3standardizer/__init__.py` and the changelog. **Merging a new version into `main` releases it**: if the version has no tag yet, the workflow builds and tests the four programs, creates the tags and publishes four releases: `vX.Y.Z` (MP3 Standardizer), `renamer-vX.Y.Z` (MP3 Renamer), `doctor-vX.Y.Z` (Mixxx DB Doctor) and `quality-vX.Y.Z` (MP3 Quality Checker). Other merges publish nothing. The release text is the section of the version in `CHANGELOG.md`. Pull requests that change `packaging/`, the version or the release workflow build and test the EXE files without publishing. Locally: `python packaging/build.py`.
 
 ## Code style
 
