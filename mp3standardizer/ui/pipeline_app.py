@@ -163,7 +163,8 @@ class PipelineApp:
                   justify='left').pack(anchor='w', pady=(0, 8))
         self.banner_continue = ttk.Button(self.banner, text=tr('Continue'), style='Accent.TButton',
                                           command=self._continue_run)
-        self.banner_heal = ttk.Button(self.banner, text=tr('Check and heal'), command=self.open_heal)
+        self.banner_heal = ttk.Button(self.banner, text=tr('Check and heal'), style='Accent.TButton',
+                                      command=self.open_heal)
         self.banner_forget = ttk.Button(self.banner, text=tr('Start over'), command=self._forget_run)
 
         row = ttk.Frame(f)
@@ -437,7 +438,10 @@ class PipelineApp:
         threading.Thread(target=worker, daemon=True).start()
 
     def _refresh_banner(self, problem=''):
-        """Say what to do now: one recommended button, not a choice the user cannot make."""
+        """Shown only if the user has to do something before the usual work.
+
+        A database that lags behind the log is not such a case: the next run updates it.
+        """
         self.banner_problem = problem
         sessions = unfinished_sessions() if not self.running else []
         for widget in (self.banner, self.banner_continue, self.banner_heal, self.banner_forget):
@@ -454,15 +458,6 @@ class PipelineApp:
             self.banner_var.set(tr(
                 'Last time the program was stopped in the middle of a file. Click “Check and heal”, then '
                 'choose a folder and work as usual.'))
-            self.banner_heal.configure(text=tr('Check and heal'), style='Accent.TButton')
-            self.banner_heal.pack(side='left')
-        elif problem:
-            self.banner.configure(text=tr('You can start working'))
-            self.banner_var.set(tr(
-                'Mixxx does not know about some files renamed earlier. You do not have to do anything about it: '
-                'choose a folder and work as usual, the database is updated at the end of the run.\n'
-                'If you do not want to process files now, only update the database.'))
-            self.banner_heal.configure(text=tr('Only update the database'), style='TButton')
             self.banner_heal.pack(side='left')
         else:
             return

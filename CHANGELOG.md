@@ -6,7 +6,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 
 ### Changed
 
-- The message on the first step says what to do. If the Mixxx database only lags behind the files, it says that you can start working: the database is updated at the end of the run. One button is offered instead of several.
+- The first step shows a message only if something has to be done first: an unfinished run or a file step that was interrupted. If the Mixxx database only lags behind the files, nothing is shown, because the next run updates it.
 - The language selector is labeled in English too, so it can be found in any language.
 
 ### Fixed
