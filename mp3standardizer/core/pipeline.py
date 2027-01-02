@@ -26,9 +26,9 @@ def run_pipeline(files, folder=None, **options):
 def _run_pipeline(files, folder=None, *, do_db=False, number=False, online=True, preview=False,
                  db_path=None, log_path=None, backup_dir=None, old_dupes_dir=None,
                  scan_library=True, move_old=False, log=None, progress=None,
-                 conflict_resolver=None, stage=None, plan_ts=None, prefer_cued=False,
+                 conflict_resolver=None, stage=None, plan_ts=None, prefer_cued=False, prefer_bitrate=False, fix_translit=False,
                  session=None, should_stop=None, on_conflict='', skip_processed=False,
-                 conflicts_last=False, observer=None):
+                 conflicts_last=False, observer=None, files_done=None):
     """Standardize the chosen files and (optionally) update the Mixxx database.
 
     Does what step 3 of the pipeline starts:
@@ -40,6 +40,7 @@ def _run_pipeline(files, folder=None, *, do_db=False, number=False, online=True,
       log(msg)                 - log line;
       progress(i, total)       - standardization progress;
       conflict_resolver(ctx)   - name conflict decision (None means "keep both");
+      files_done(summary)      - the files are finished, the database stage comes next;
       stage(text, mode)        - current stage ('std' | 'busy');
       should_stop()            - True asks to stop safely between two files.
 
@@ -47,7 +48,7 @@ def _run_pipeline(files, folder=None, *, do_db=False, number=False, online=True,
 
     Returns a result dictionary (payload) for the final screen:
       {'std': summary, 'do_db': bool, 'db_result': dict|None, 'db_error': str,
-       'plan_counts': dict|None, 'files_count': int}.
+       'plan_counts': dict|None, 'plan_text': str, 'files_count': int}.
     Standardization exceptions (SystemExit/Exception) propagate to the caller.
     """
     log = log or (lambda _m: None)
@@ -70,17 +71,21 @@ def _run_pipeline(files, folder=None, *, do_db=False, number=False, online=True,
     std = sd.process_folder(
         folder, recursive=False, number=number, online=online, preview=preview,
         log=log, progress=progress, conflict_resolver=conflict_resolver, files=files,
-        prefer_cued=prefer_cued, skip_processed=skip_processed, conflicts_last=conflicts_last,
+        prefer_cued=prefer_cued, prefer_bitrate=prefer_bitrate, fix_translit=fix_translit,
+        skip_processed=skip_processed, conflicts_last=conflicts_last,
         observer=observer, library=mx.MixxxLibrary(db_path),
         session=session, should_stop=should_stop, keep_session=do_db_effective,
         session_meta={'kind': 'pipeline', 'do_db': do_db_effective, 'db_path': db_path, 'log_path': log_path,
                       'backup_dir': backup_dir, 'old_dupes_dir': old_dupes_dir,
                       'scan_library': scan_library, 'move_old': move_old, 'on_conflict': on_conflict})
     session = std.pop('session', None)
+    if files_done:
+        files_done(std)
 
     db_result = None
     db_error = ''
     plan_c = None
+    plan_text = ''
     if preview and do_db:
         log(tr('Preview: the Mixxx database is not updated.'))
     elif do_db_effective:
@@ -102,7 +107,8 @@ def _run_pipeline(files, folder=None, *, do_db=False, number=False, online=True,
             else:
                 plan = up.build_plan(db_path=db_file, log_path=log_file, scan_library=scan_library)
                 plan_c = up.plan_counts(plan)
-                log(up.format_plan(plan, with_details=True))
+                plan_text = up.format_plan(plan, with_details=True)
+                log(plan_text)
                 if up.plan_changes(plan) == 0:
                     if plan_c['conflicts'] or plan_c['not_found']:
                         log(tr('There are no changes to apply; conflicts and records that were not '
@@ -134,6 +140,7 @@ def _run_pipeline(files, folder=None, *, do_db=False, number=False, online=True,
         'db_result': db_result,
         'db_error': db_error,
         'plan_counts': plan_c,
+        'plan_text': plan_text,
         'files_count': n_files,
     }
 

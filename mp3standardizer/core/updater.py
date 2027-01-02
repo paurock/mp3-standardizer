@@ -682,8 +682,8 @@ def _cue_set(cues):
 def duplicate_conflicts(con, keep, duplicate, fewer_cues=None):
     """Why two records of one file cannot be combined without losing user data ([] - they can).
 
-    `fewer_cues`: the user chose to keep the file with more cues, and the other one had
-    this many. Its cues may be dropped as long as that is still true.
+    `fewer_cues`: the file was chosen by the number of cues or the bitrate, and the other
+    one had this many cues, not more. Its cues may be dropped as long as that is still true.
     """
     if keep.get('lib_id') is None or duplicate.get('lib_id') is None:
         return [] if duplicate.get('lib_id') is None else [tr('no library row')]
@@ -698,7 +698,7 @@ def duplicate_conflicts(con, keep, duplicate, fewer_cues=None):
     if b.get('bpm_lock') and a.get('bpm') and a.get('beats') != b.get('beats'):
         problems.append('BPM')
     ours, theirs = _user_cues(con, keep['lib_id']), _user_cues(con, duplicate['lib_id'])
-    chosen = fewer_cues is not None and len(theirs) <= fewer_cues and len(theirs) < len(ours)
+    chosen = fewer_cues is not None and len(theirs) <= fewer_cues and len(theirs) <= len(ours)
     if ours and theirs and not chosen and not _cue_set(theirs) <= _cue_set(ours):
         problems.append(tr('cues'))
     return problems

@@ -240,6 +240,12 @@ class MixxxLibrary(MixxxDB):
         if is_mixxx_running() is not False:
             raise SystemExit(tr('Mixxx is running. Close Mixxx and repeat the standardization.'))
 
+    def artists(self):
+        try:
+            return [r[0] for r in self.con.execute('SELECT artist FROM library WHERE artist IS NOT NULL')]
+        except Exception:
+            return []
+
     def has_missing_track(self, name):
         name = name.lower()
         return any(path_basename(r['location']).lower() == name and not os.path.isfile(from_db_path(r['location']))

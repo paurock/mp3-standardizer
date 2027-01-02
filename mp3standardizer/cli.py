@@ -145,7 +145,8 @@ def cmd_run(args):
             backup_dir=backup_dir, old_dupes_dir=old_dupes_dir,
             scan_library=not args.no_scan, move_old=args.move_old,
             log=log_fn(args.json), conflict_resolver=conflict_resolver(args.on_conflict),
-            prefer_cued=args.prefer_cued, skip_processed=not args.reprocess, on_conflict=args.on_conflict)
+            prefer_cued=args.prefer_cued, prefer_bitrate=args.prefer_bitrate, fix_translit=args.fix_translit,
+            skip_processed=not args.reprocess, on_conflict=args.on_conflict)
     except SystemExit as ex:
         return report_stop(ex)
     return print_payload(args, payload)

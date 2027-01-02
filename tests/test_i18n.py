@@ -73,6 +73,7 @@ class LanguageTests(unittest.TestCase):
     def test_source_code_is_in_english(self):
         """Cyrillic is allowed only where Russian track names are processed."""
         allowed = {os.path.join('mp3standardizer', 'core', 'standardize.py'),
+                   os.path.join('mp3standardizer', 'core', 'cyrillic.py'),
                    os.path.join('mp3standardizer', 'i18n.py'), os.path.join('mp3standardizer', 'cli_common.py')}
         for path in i18n_tool.source_files():
             name = os.path.relpath(path, ROOT)

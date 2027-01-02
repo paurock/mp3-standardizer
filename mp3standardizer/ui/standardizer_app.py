@@ -20,6 +20,7 @@ from ..i18n import tr
 from . import dialogs as messagebox
 from . import single_instance, theme
 from .conflict_dialog import show_conflict_dialog
+from .export import export_report, read_report
 from .language import LanguageSelector
 from .resume import ask_to_resume, ask_to_stop
 from .update_dialog import maybe_show_update
@@ -102,15 +103,24 @@ def _run_window(state, library_factory):
     ttk.Checkbutton(opts, text=tr('Include subfolders'), variable=recursive_var).grid(row=0, column=0, sticky='w', padx=(0, 20))
     ttk.Checkbutton(opts, text=tr('Number files: 10. …, 20. …, 30. … (by the time they were added)'), variable=number_var).grid(row=0, column=1, sticky='w')
     ttk.Checkbutton(opts, text=tr('Look up album / year / genre / cover in Deezer and iTunes'), variable=online_var).grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
-    ttk.Checkbutton(opts, text=tr('Preview only (change nothing)'), variable=preview_var).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
+    translit_var = tk.BooleanVar(value=bool(settings.get('fix_translit', False)))
+    ttk.Checkbutton(opts, text=tr('Fix transliteration: write Russian names in Cyrillic, not in Latin letters'),
+                    variable=translit_var).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
+    ttk.Checkbutton(opts, text=tr('Preview only (change nothing)'), variable=preview_var).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
     skip_var = tk.BooleanVar(value=True)
     ttk.Checkbutton(opts, text=tr('Skip files that an earlier run has already processed'),
-                    variable=skip_var).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
+                    variable=skip_var).grid(row=4, column=0, columnspan=2, sticky='w', pady=(6, 0))
     prefer_cued_var = tk.BooleanVar(value=bool(settings.get('prefer_cued_conflict', False)))
+    prefer_bitrate_var = tk.BooleanVar(value=bool(settings.get('prefer_bitrate_conflict', False)))
+    ttk.Label(opts, text=tr('If two files get the same name, keep automatically (the other one is deleted for '
+                            'good):')).grid(row=5, column=0, columnspan=2, sticky='w', pady=(12, 0))
     if has_library:
-        ttk.Checkbutton(opts, text=tr('On a conflict, automatically keep the file with more Mixxx cues (the other one is deleted for good)'),
-                        variable=prefer_cued_var).grid(row=4, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        ttk.Checkbutton(opts, text=tr('the file with more Mixxx cues'), variable=prefer_cued_var).grid(
+            row=6, column=0, columnspan=2, sticky='w', padx=(16, 0), pady=(6, 0))
+    ttk.Checkbutton(opts, text=(tr('the file with the higher bitrate (if the number of cues is the same)')
+                                if has_library else tr('the file with the higher bitrate')),
+                    variable=prefer_bitrate_var).grid(row=7, column=0, columnspan=2, sticky='w', padx=(16, 0), pady=(6, 0))
 
     btns = ttk.Frame(root, padding=(10, 8))
     btns.grid(row=2, column=0, sticky='ew')
@@ -121,6 +131,10 @@ def _run_window(state, library_factory):
     prog.grid(row=0, column=1, sticky='ew', padx=10)
     status = tk.StringVar(value=tr('Ready'))
     ttk.Label(btns, textvariable=status).grid(row=0, column=2, sticky='e')
+    last = {'report': ''}
+    export_btn = ttk.Button(btns, text=tr('Save the report…'), state='disabled', command=lambda: export_report(
+        root, tr('Renaming report'), read_report(last['report']) or logbox.get('1.0', 'end')))
+    export_btn.grid(row=0, column=3, sticky='e', padx=(10, 0))
 
     logbox = tk.Text(root, wrap='word', height=20, state='disabled', font=('Segoe UI', 9))
     theme.style_text(logbox)
@@ -140,6 +154,7 @@ def _run_window(state, library_factory):
     def finish():
         running['active'] = False
         start_btn.configure(state='normal')
+        export_btn.configure(state='normal')
         language.set_enabled(True)
         if running['close']:
             close()
@@ -165,6 +180,7 @@ def _run_window(state, library_factory):
                     finally:
                         ev.set()
                 elif item[0] == 'done':
+                    last['report'] = item[1].get('report')
                     if finish():
                         return
                     s = item[1]
@@ -203,10 +219,14 @@ def _run_window(state, library_factory):
             return
         remember_folder(folder)
         settings['prefer_cued_conflict'] = bool(prefer_cued_var.get())
+        settings['fix_translit'] = bool(translit_var.get())
+        settings['prefer_bitrate_conflict'] = bool(prefer_bitrate_var.get())
         save_settings(settings)
         run(folder, recursive=recursive_var.get(), number=number_var.get(), online=online_var.get(),
             preview=preview_var.get(), skip_processed=skip_var.get(),
-            prefer_cued=has_library and prefer_cued_var.get(), session_meta={'kind': 'standardize'})
+            prefer_cued=has_library and prefer_cued_var.get(),
+            prefer_bitrate=prefer_bitrate_var.get(), fix_translit=translit_var.get(),
+            session_meta={'kind': 'standardize'})
 
     def offer_resume():
         session = ask_to_resume(root, pipeline=False)
@@ -217,6 +237,8 @@ def _run_window(state, library_factory):
         running['active'] = True
         running['stop'].clear()
         language.set_enabled(False)
+        export_btn.configure(state='disabled')
+        last['report'] = ''
         start_btn.configure(state='disabled')
         logbox.configure(state='normal')
         logbox.delete('1.0', 'end')

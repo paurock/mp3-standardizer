@@ -10,6 +10,7 @@ from ..core import heal
 from ..i18n import tr
 from . import dialogs as messagebox
 from . import theme
+from .export import export_report, read_report
 
 
 class HealPanel:
@@ -28,6 +29,7 @@ class HealPanel:
         self.on_close = on_close
         self.queue = queue.Queue()
         self.diagnosis = None
+        self.report = []         # texts of the check and the healing for the export
         self.busy = False
         window.columnconfigure(0, weight=1)
         window.rowconfigure(1, weight=1)
@@ -55,6 +57,8 @@ class HealPanel:
         self.continue_button = ttk.Button(buttons, text=tr('Continue the run'), command=self.continue_run)
         self.close_button = ttk.Button(buttons, text=tr('Close'), command=self.close)
         self.close_button.pack(side='right')
+        self.export_button = ttk.Button(buttons, text=tr('Save the report…'), command=self.export, state='disabled')
+        self.export_button.pack(side='right', padx=8)
         self.check()
         self.poll()
 
@@ -67,7 +71,8 @@ class HealPanel:
     def run(self, kind, work, message):
         self.busy, self.healing = True, kind == 'healed'
         self.on_busy(True)
-        for button in (self.heal_button, self.check_button, self.deep_button, self.continue_button):
+        for button in (self.heal_button, self.check_button, self.deep_button, self.continue_button,
+                       self.export_button):
             button.configure(state='disabled')
         if self.healing:
             self.close_button.configure(state='disabled')
@@ -100,6 +105,9 @@ class HealPanel:
             return
         self.run('healed', lambda: heal.heal(self.diagnosis), tr('Healing…'))
 
+    def export(self):
+        export_report(self.window, tr('Mixxx database report'), '\n\n\n'.join(t for t in self.report if t))
+
     def continue_run(self):
         session = self.diagnosis['sessions'][0]
         self.close()
@@ -120,6 +128,7 @@ class HealPanel:
         self.progress.configure(mode='determinate', value=0)
         self.show(text)
         self.check_button.configure(state='normal')
+        self.export_button.configure(state='normal' if self.report else 'disabled')
         self.deep_button.configure(state='normal')
         self.close_button.configure(state='normal')
 
@@ -138,11 +147,16 @@ class HealPanel:
                 self.finish(value)
             elif kind == 'checked':
                 self.diagnosis = value
-                self.finish(heal.format_diagnosis(value))
+                text = heal.format_diagnosis(value)
+                self.report = [text]
+                self.finish(text)
                 self.heal_button.configure(state='normal' if heal.can_heal(value) else 'disabled')
                 self.offer_continue()
             elif kind == 'healed':
-                self.finish(tr('Healing is finished.') + '\n\n' + heal.format_result(value))
+                text = tr('Healing is finished.') + '\n\n' + heal.format_result(value)
+                self.report = self.report[:1] + [
+                    text, read_report((value['db_result'] or {}).get('report'))]
+                self.finish(text)
                 self.offer_continue()
         self.window.after(100, self.poll)
 

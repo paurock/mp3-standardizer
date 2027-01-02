@@ -17,7 +17,7 @@ Each program is installed and updated on its own; none needs the others. All hav
 
 MP3 Doctor works with the log of MP3 Standardizer and also reads the log of MP3 Renamer, so **MP3 Renamer and then MP3 Doctor** gives the same result as MP3 Standardizer.
 
-Current version: **1.2.0**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
+Current version: **1.3.0**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
 
 ---
 
@@ -84,6 +84,7 @@ If something went wrong (the run was interrupted, folders were moved, Mixxx was 
 
 - File name: `Artist - Title.mp3`; removes `_`, numeric tails, site ads and characters that Windows forbids.
 - Tags: ID3v2.3 (UTF-16) `TIT2`, `TPE1`, `TRCK`, `TALB`, `TPOS`, `TDRC`, `TCON`; outdated `TYER`/`TDAT` and ID3v1 are removed. Useful extra frames are kept: `TBPM`, `TLEN`, `TPE2`, `TCOM`, `TIT1`, `TPUB`, `TSRC`, `TKEY`, `TXXX`, `GEOB`, `POPM`, `PCNT`.
+- Russian text in a wrong encoding (“Êèíî”, “Ðšð¸ð½ð¾”, Chinese characters instead of letters) is repaired in tags and names.
 - Titles are converted to Title Case; short artist names and dotted initials keep their case.
 - Optionally looks up a missing album, year, genre and cover in Deezer and iTunes.
 - Optionally numbers files `10.`, `20.`, … in the order they were added and writes `TRCK`.
@@ -101,7 +102,9 @@ A file is marked **need review** when the year or album could not be determined,
 | Look up album / year / genre / cover | `--no-online` turns it off | |
 | Preview only | `--preview` | changes nothing |
 | Skip files that are already processed | `--reprocess` turns it off | by the rename log; on by default |
+| Write Russian names in Cyrillic | `--fix-translit` | “Gruppa Krovi” → “Группа Крови” if a catalog confirms the artist, the title and the length; off by default |
 | On a conflict, keep the file with more Mixxx cues | `--prefer-cued` | MP3 Standardizer only, off by default; the other file is deleted for good |
+| On a conflict, keep the file with the higher bitrate | `--prefer-bitrate` | if the number of cues is the same; off by default; the other file is deleted for good |
 
 ### No backups
 
@@ -122,13 +125,23 @@ If two files in one folder would get the same name, a comparison window opens:
 
 The command line keeps both files, or skips the file with `--on-conflict skip`.
 
-**Keeping the file with more cues automatically.** With the option on, the file with more cues is kept, the other one is deleted, and no window opens. Details:
+**Choosing automatically.** Two options answer for you; the other file is deleted without a copy. What happens with both on:
 
-- only cues you set count: hotcues, saved loops and jumps. Mixxx adds the main cue, intro and outro to analyzed tracks by itself, so those are ignored;
-- with the same number of cues (or none) the usual window opens. It also opens if the cues of a file are not known, for example after it was moved by hand;
-- the cues of the deleted file are dropped. Its playlists, crates and play count go to the kept track, and so do the rating, color and comment if the kept one has none;
-- the window also opens if both files have a different rating, color, comment or locked beatgrid;
-- if you add cues to the record of the deleted file before the database is updated, the record stays and is reported as a conflict.
+| The two files | Result |
+|---|---|
+| Lengths differ by more than 3 seconds | the window opens: probably different versions of the track |
+| One has more cues, its bitrate is the same or higher | that file is kept |
+| One has more cues, but the other has a higher bitrate | the window opens |
+| The same number of cues, different bitrate | the file with the higher bitrate is kept |
+| The same number of cues and the same bitrate | either is kept, the files are equal |
+
+With only **more cues** on, the bitrate is not looked at, and the window opens if the numbers are equal. With only **higher bitrate** on, the window opens if the numbers of cues differ.
+
+- Only cues you set count: hotcues, saved loops and jumps. Mixxx adds the main cue, intro and outro to analyzed tracks by itself, so those are ignored.
+- The bitrate is the average of the file; differences below 5 % do not count. The program cannot tell a real 320 kbit/s file from one converted from a worse source.
+- The cues of the deleted file are dropped. Its playlists, crates and play count go to the kept track, and so do the rating, color and comment if the kept one has none.
+- The window also opens if something would be lost: both files have a different rating, color, comment or locked beatgrid; the better file is not in Mixxx, but the other one has playlists or a rating; the cues of a file are not known, for example after it was moved by hand.
+- If you add cues to the record of the deleted file before the database is updated, the record stays and is reported as a conflict.
 
 ---
 
