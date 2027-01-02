@@ -1124,6 +1124,8 @@ def _processed_index(log_path):
     """Files finished by earlier runs: {path key: entry} and {(name, size): [entry]}."""
     by_path, by_name = {}, {}
     for entry in fs.load_jsonl(log_path):
+        if entry.get('moved_only'):
+            continue  # found by the check of the library, not standardized
         if entry.get('status') not in ('updated', 'check', 'merged') or not entry.get('old_path'):
             continue
         by_path.pop(fs.norm_key(entry['old_path']), None)

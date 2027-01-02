@@ -3,6 +3,7 @@
 How agents and developers install and use the command line without a window. It works on Windows, Linux and macOS.
 
 - `mp3std`: MP3 Standardizer, works with the Mixxx library.
+- `mp3doctor`: MP3 Doctor, only checks and heals the Mixxx database; never renames files.
 - `mp3rename`: MP3 Renamer, standalone; never reads or changes the Mixxx database.
 
 ## Installation
@@ -11,9 +12,10 @@ How agents and developers install and use the command line without a window. It 
 python -m pip install -e .
 mp3std --version
 mp3rename --version
+mp3doctor --version
 ```
 
-Without installation: `python -m mp3standardizer ...` and `python -m mp3standardizer.renamer ...`.
+Without installation: `python -m mp3standardizer ...`, `python -m mp3standardizer.doctor ...` and `python -m mp3standardizer.renamer ...`.
 
 Use `--lang en` (or `MP3STANDARDIZER_LANG=en`) for stable English output.
 
@@ -36,9 +38,9 @@ Standardize MP3 names and tags (folders or files).
 
 Continue the latest interrupted run from the same file with its original options. `--list` only lists the runs, `--discard` forgets them.
 
-### `mp3std heal [--apply] [--yes] [--json] [--db PATH] [--log PATH] [--no-scan]`
+### `mp3doctor check`, `mp3doctor heal [--apply] [--yes]`, `mp3std heal [--apply] [--yes]`
 
-Check the log, the disk and the Mixxx database after an interruption, moved folders or a Mixxx rescan. Changes nothing without `--apply`. Alias: `check-and-heal`.
+Check the log, the disk and the Mixxx database after an interruption, moved folders or a Mixxx rescan. Changes nothing without `--apply`. Options: `--deep` (read every MP3 file), `--no-scan`, `--db PATH`, `--log PATH`, `--json`. `mp3std heal` has the alias `check-and-heal`; `mp3doctor info` shows the version and paths.
 
 ### `mp3std update-db [options]`
 

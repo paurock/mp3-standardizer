@@ -14,7 +14,7 @@ from mp3standardizer.core import paths, product  # noqa: E402
 from mp3standardizer.core import selfupdate as su  # noqa: E402
 from tests.helpers import make_mp3  # noqa: E402
 
-MIXXX_MODULES = ('mixxx', 'updater', 'pipeline')
+MIXXX_MODULES = ('mixxx', 'updater', 'pipeline', 'heal', 'audit')
 
 
 def run(module, *args, data):
@@ -63,13 +63,16 @@ class RenamerTests(unittest.TestCase):
 
     def test_each_program_updates_from_its_own_releases(self):
         self.addCleanup(product.activate, product.STANDARDIZER)
-        releases = [{'tag_name': tag, 'assets': []} for tag in ('renamer-v9.0.0', 'v1.5.0', 'renamer-v1.4.0')]
+        releases = [{'tag_name': tag, 'assets': []} for tag in ('doctor-v9.9.0', 'renamer-v9.0.0', 'v1.5.0', 'renamer-v1.4.0')]
 
         def latest():
             return su.fetch_latest_release(fetcher=lambda _url, _timeout: releases)['version']
         self.assertEqual(latest(), '1.5.0')
         product.activate(product.RENAMER)
         self.assertEqual(latest(), '9.0.0')
+        product.activate(product.DOCTOR)
+        self.assertEqual(latest(), '9.9.0')
+        product.activate(product.RENAMER)
         self.assertEqual(su.target_asset_name(r'C:\Apps\mp3renamer_gui.exe'), 'mp3renamer_gui.exe')
         self.assertEqual(su.target_asset_name(r'C:\Apps\mp3std_gui.exe'), '')
 

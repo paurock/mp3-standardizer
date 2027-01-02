@@ -48,7 +48,7 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Build both programs
+      - name: Build the three programs
         run: python packaging/build.py
 
       - name: Smoke test CLI executable
@@ -61,7 +61,7 @@ jobs:
       - name: Smoke test GUI executables
         shell: pwsh
         run: |
-          foreach ($program in @('standardizer\mp3std', 'renamer\mp3renamer')) {
+          foreach ($program in @('standardizer\mp3std', 'renamer\mp3renamer', 'doctor\mp3doctor')) {
             $env:MP3STANDARDIZER_DATA_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid())
             $env:MP3STANDARDIZER_UPDATE_CHECK = '0'
             $gui = (Resolve-Path ".\dist\${program}_gui.exe").Path
@@ -124,12 +124,27 @@ jobs:
           & .\dist\renamer\mp3renamer_updater.exe --version
           if ($LASTEXITCODE -ne 0) { throw "Renamer updater --version failed" }
 
+      - name: Smoke test MP3 Doctor
+        shell: pwsh
+        run: |
+          $env:MP3STANDARDIZER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'doctor'
+          $env:MIXXX_DB_PATH = Join-Path $env:RUNNER_TEMP 'mixxxdb.sqlite'
+          $env:MUSIC = Join-Path $env:RUNNER_TEMP 'Music'
+          New-Item -ItemType Directory $env:MUSIC | Out-Null
+          python -c "import os; from tests.helpers import make_library, make_mp3; m = os.environ['MUSIC']; make_mp3(m + '/a.mp3', 'Artist', 'song', 1); make_library(os.environ['MIXXX_DB_PATH'], m.replace(os.sep, '/'), {'a.mp3': {}})"
+          .\dist\standardizer\mp3std_cli.exe standardize $env:MUSIC --no-online
+          .\dist\doctor\mp3doctor_cli.exe heal --apply --yes
+          $state = .\dist\doctor\mp3doctor_cli.exe check --json | ConvertFrom-Json
+          if (-not $state.healthy) { throw "MP3 Doctor did not heal the library" }
+          & .\dist\doctor\mp3doctor_updater.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "Doctor updater --version failed" }
+
       - name: Verify Windows executable version resources
         shell: pwsh
         run: |
           $version = python -c "from mp3standardizer import __version__; print(__version__)"
-          $files = Get-ChildItem .\dist\standardizer\*.exe, .\dist\renamer\*.exe
-          if ($files.Count -ne 6) { throw "Expected 6 executables, got $($files.Count)" }
+          $files = Get-ChildItem .\dist\standardizer\*.exe, .\dist\renamer\*.exe, .\dist\doctor\*.exe
+          if ($files.Count -ne 9) { throw "Expected 9 executables, got $($files.Count)" }
           foreach ($file in $files) {
             $info = $file.VersionInfo
             if ($info.ProductVersion -ne $version -or $info.FileVersion -notin $version, "$version.0") {
@@ -148,10 +163,11 @@ jobs:
           path: |
             dist/standardizer/*
             dist/renamer/*
+            dist/doctor/*
             dist/NOTES.md
 
-  # One tag publishes two separate releases from the same commit, so a fix in the
-  # shared core always reaches both programs.
+  # One tag publishes three separate releases from the same commit, so a fix in the
+  # shared core always reaches every program.
   publish-release:
     if: startsWith(github.ref, 'refs/tags/')
     needs: build-windows
@@ -167,6 +183,7 @@ jobs:
         run: |
           (cd dist/standardizer && sha256sum -c SHA256SUMS.txt)
           (cd dist/renamer && sha256sum -c SHA256SUMS.txt)
+          (cd dist/doctor && sha256sum -c SHA256SUMS.txt)
 
       - name: Publish MP3 Renamer (standalone)
         uses: softprops/action-gh-release@v2
@@ -179,6 +196,18 @@ jobs:
             For the version with the Mixxx database update see MP3 Standardizer ${{ github.ref_name }}.
           make_latest: false
           files: dist/renamer/*
+
+      - name: Publish MP3 Doctor
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: doctor-${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: MP3 Doctor ${{ github.ref_name }} (checks and heals the Mixxx database)
+          body: |
+            Checks that the Mixxx database matches the files on the disk and repairs it: moved and renamed files, traces of interrupted runs, duplicates after a Mixxx rescan. Cues, playlists, rating and history are kept.
+            To rename files see MP3 Renamer; MP3 Standardizer ${{ github.ref_name }} does both.
+          make_latest: false
+          files: dist/doctor/*
 
       - name: Publish MP3 Standardizer
         uses: softprops/action-gh-release@v2

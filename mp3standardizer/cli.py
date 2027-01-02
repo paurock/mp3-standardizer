@@ -182,8 +182,14 @@ def print_payload(args, payload):
 # --------------------------------------------------------------------------- heal
 
 
+def _deep_progress(number, total):
+    if number % 200 == 0 or number == total:
+        print(f'  {number}/{total}', file=sys.stderr)
+
+
 def cmd_heal(args):
-    diagnosis = healer.diagnose(args.db or None, args.log or None, scan_library=not args.no_scan)
+    diagnosis = healer.diagnose(args.db or None, args.log or None, scan_library=not args.no_scan,
+                                deep=args.deep, progress=None if args.json else _deep_progress)
     counts = healer.counts(diagnosis)
     result = None
     if not args.json:
@@ -202,15 +208,17 @@ def cmd_heal(args):
         if not args.json:
             print('\n' + healer.format_result(result))
     elif not args.json and healer.can_heal(diagnosis):
-        print(tr('\nThis is a preview. Add --apply to apply the changes.'))
+        print('\n' + tr('Nothing was changed. To repair: {command} heal --apply', command=product.current().command))
     if args.json:
         print_json({'counts': counts, 'healthy': healer.is_healthy(diagnosis), 'applied': result is not None,
-                    'db_error': diagnosis['db_error'], 'result': result})
+                    'db_error': diagnosis['db_error'], 'library': diagnosis['library'], 'result': result})
     if diagnosis['sessions'] and not args.json:
-        print('\n' + tr('To continue the interrupted run: {command} resume', command=product.current().command))
+        # MP3 Doctor repairs; the run itself is continued by the program that started it
+        print('\n' + tr('To continue the interrupted run: {command} resume', command=product.STANDARDIZER.command))
     if result and result['db_error']:
         return EXIT_ERROR
-    if counts['manual'] or diagnosis['db_error'] or (result and result['warnings']):
+    if any(counts[key] for key in ('manual', 'missing', 'offline', 'damaged')) or diagnosis['db_error'] \
+            or (result and result['warnings']):
         return EXIT_WARNINGS
     return EXIT_OK
 
@@ -249,7 +257,7 @@ def cmd_doctor(args):
     if args.json:
         print_json(info)
         return EXIT_OK
-    print(f"mp3std {info['version']} — Python {info['python']} ({info['platform']})")
+    print(f"{product.current().command} {info['version']} — Python {info['python']} ({info['platform']})")
     print(tr('Data folder:      {data_dir}', data_dir=info['data_dir']))
     print(tr('Log:              {rename_log}', rename_log=info['rename_log']))
     print(tr('Mixxx database:   {mixxx_db}', mixxx_db=info['mixxx_db']) + ('' if info['mixxx_db_exists'] else tr('  (not '
@@ -295,6 +303,18 @@ def cmd_gui(args):
 
 
 # --------------------------------------------------------------------------- argument parsing
+
+
+def add_heal_options(p, can_apply=False):
+    """Options of `mp3std heal`, `mp3doctor check` and `mp3doctor heal`."""
+    if can_apply:
+        p.add_argument('--apply', action='store_true', help=tr('apply the changes (preview otherwise)'))
+        p.add_argument('--yes', action='store_true', help=tr('do not ask for confirmation (for scripts)'))
+    p.add_argument('--deep', action='store_true', help=tr('also read every MP3 file to find damaged ones (slow)'))
+    p.add_argument('--db', default='', help=tr('path to the Mixxx database'))
+    p.add_argument('--log', default='', help=tr('path to the rename log'))
+    p.add_argument('--no-scan', action='store_true', help=tr('do not search the whole library for a file'))
+    add_json_option(p)
 
 
 def build_parser():
@@ -356,12 +376,7 @@ def build_parser():
     # heal
     p = sub.add_parser('heal', aliases=['check-and-heal'],
                        help=tr('find and repair the traces of an interrupted run and of a Mixxx rescan'))
-    p.add_argument('--apply', action='store_true', help=tr('apply the changes (preview otherwise)'))
-    p.add_argument('--yes', action='store_true', help=tr('do not ask for confirmation (for scripts)'))
-    p.add_argument('--db', default='', help=tr('path to the Mixxx database'))
-    p.add_argument('--log', default='', help=tr('path to the rename log'))
-    p.add_argument('--no-scan', action='store_true', help=tr('do not search the whole library for a file'))
-    add_json_option(p)
+    add_heal_options(p, can_apply=True)
     p.set_defaults(func=cmd_heal)
 
     # doctor

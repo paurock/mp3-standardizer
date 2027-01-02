@@ -27,6 +27,7 @@ classifiers = [
 [project.scripts]
 mp3std = "mp3standardizer.cli:main"
 mp3rename = "mp3standardizer.renamer.cli:main"
+mp3doctor = "mp3standardizer.doctor.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/paurock/mp3-standardizer"

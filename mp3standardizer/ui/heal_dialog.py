@@ -12,31 +12,28 @@ from . import dialogs as messagebox
 from . import theme
 
 
-class HealDialog:
+class HealPanel:
     """Checks at once, shows what was found and changes nothing until "Heal" is clicked.
 
-    `on_continue(session)` is called if the user wants to continue the unfinished run.
+    `window` is the frame or window to fill. `on_continue(session)` is called if the user
+    wants to continue the unfinished run, `on_busy(bool)` when work starts and ends.
     """
 
-    def __init__(self, root, on_continue=None, on_close=None):
-        self.root = root
+    def __init__(self, window, on_continue=None, on_close=None, on_busy=None):
+        self.window = window
+        self.on_busy = on_busy or (lambda _busy: None)
+        self.healing = False
+        self.stop = threading.Event()
         self.on_continue = on_continue
         self.on_close = on_close
         self.queue = queue.Queue()
         self.diagnosis = None
         self.busy = False
-        self.window = window = tk.Toplevel(root)
-        window.title(tr('Check and heal'))
-        window.geometry('900x620')
-        window.minsize(700, 440)
-        window.transient(root)
-        window.grab_set()
-        theme.style_window(window)
         window.columnconfigure(0, weight=1)
         window.rowconfigure(1, weight=1)
         ttk.Label(window, wraplength=860, justify='left', padding=(12, 10, 12, 4), text=tr(
-            'Repairs the traces of an interrupted run and of Mixxx opened at the wrong time. First it only '
-            'looks; nothing changes until you click “Heal”. MP3 files are not deleted.')).grid(
+            'Compares the Mixxx database, the files and the rename log and repairs what an interrupted run, moved '
+            'folders or Mixxx opened at the wrong time have left. First it only looks; nothing changes until you click “Heal”. MP3 files are not deleted.')).grid(
                 row=0, column=0, columnspan=2, sticky='ew')
         self.text = tk.Text(window, wrap='word', font=('Segoe UI', 10), state='disabled')
         theme.style_text(self.text)
@@ -52,10 +49,12 @@ class HealDialog:
         self.heal_button.pack(side='left')
         self.check_button = ttk.Button(buttons, text=tr('Check again'), command=self.check)
         self.check_button.pack(side='left', padx=8)
+        self.deep = tk.BooleanVar(value=False)
+        self.deep_button = ttk.Checkbutton(buttons, text=tr('Read every MP3 file (slow)'), variable=self.deep)
+        self.deep_button.pack(side='left', padx=8)
         self.continue_button = ttk.Button(buttons, text=tr('Continue the run'), command=self.continue_run)
         self.close_button = ttk.Button(buttons, text=tr('Close'), command=self.close)
         self.close_button.pack(side='right')
-        window.protocol('WM_DELETE_WINDOW', self.close)
         self.check()
         self.poll()
 
@@ -66,21 +65,32 @@ class HealDialog:
         self.text.configure(state='disabled')
 
     def run(self, kind, work, message):
-        self.busy = True
-        for button in (self.heal_button, self.check_button, self.continue_button, self.close_button):
+        self.busy, self.healing = True, kind == 'healed'
+        self.on_busy(True)
+        for button in (self.heal_button, self.check_button, self.deep_button, self.continue_button):
             button.configure(state='disabled')
+        if self.healing:
+            self.close_button.configure(state='disabled')
+        self.progress.configure(mode='indeterminate')
         self.progress.start(12)
         self.show(message)
 
         def worker():
             try:
                 self.queue.put((kind, work()))
-            except (Exception, SystemExit):
+            except SystemExit as ex:
+                self.queue.put(('error', str(ex)))
+            except Exception:
                 self.queue.put(('error', traceback.format_exc()))
         threading.Thread(target=worker, daemon=True).start()
 
     def check(self):
-        self.run('checked', heal.diagnose, tr('Checking… A large library can take several minutes.'))
+        deep = self.deep.get()
+
+        def progress(number, total):
+            if number % 20 == 0 or number == total:
+                self.queue.put(('progress', (number, total)))
+        self.run('checked', lambda: heal.diagnose(deep=deep, progress=progress, should_stop=self.stop.is_set), tr('Checking… A large library can take several minutes.'))
 
     def heal(self):
         numbers = heal.counts(self.diagnosis)
@@ -97,16 +107,20 @@ class HealDialog:
             self.on_continue(session)
 
     def close(self):
-        if not self.busy:
-            self.window.destroy()
+        """A check can be dropped at any moment; healing has to finish."""
+        if not self.healing:
+            self.stop.set()
             if self.on_close:
                 self.on_close()
 
     def finish(self, text):
-        self.busy = False
+        self.busy = self.healing = False
+        self.on_busy(False)
         self.progress.stop()
+        self.progress.configure(mode='determinate', value=0)
         self.show(text)
         self.check_button.configure(state='normal')
+        self.deep_button.configure(state='normal')
         self.close_button.configure(state='normal')
 
     def poll(self):
@@ -117,7 +131,10 @@ class HealDialog:
         except queue.Empty:
             pass
         else:
-            if kind == 'error':
+            if kind == 'progress':
+                self.progress.stop()
+                self.progress.configure(mode='determinate', maximum=value[1], value=value[0])
+            elif kind == 'error':
                 self.finish(value)
             elif kind == 'checked':
                 self.diagnosis = value
@@ -133,3 +150,23 @@ class HealDialog:
         if self.on_continue and self.diagnosis and self.diagnosis['sessions']:
             self.continue_button.configure(state='normal')
             self.continue_button.pack(side='left')
+
+
+class HealDialog(HealPanel):
+    """The panel in a dialog of MP3 Standardizer."""
+
+    def __init__(self, root, on_continue=None, on_close=None):
+        window = tk.Toplevel(root)
+        window.title(tr('Check and heal'))
+        window.geometry('900x620')
+        window.minsize(700, 440)
+        window.transient(root)
+        window.grab_set()
+        theme.style_window(window)
+
+        def closed():
+            window.destroy()
+            if on_close:
+                on_close()
+        super().__init__(window, on_continue, closed)
+        window.protocol('WM_DELETE_WINDOW', self.close)

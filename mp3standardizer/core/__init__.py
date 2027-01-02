@@ -17,6 +17,7 @@ command line, tests and third-party programs can use them.
 Only the full program uses these:
   * mixxx       - reading the Mixxx database, MixxxLibrary;
   * updater     - build_plan(...) / apply_plan(...) for the Mixxx database;
+  * audit       - comparing the whole library with the disk;
   * heal        - diagnose() / heal(): repair after interruptions and Mixxx rescans;
   * pipeline    - run_pipeline(...) and collecting the MP3 list for the pipeline.
 """

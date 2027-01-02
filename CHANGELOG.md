@@ -7,6 +7,8 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 ### Added
 
 - **MP3 Renamer**, a standalone program that standardizes MP3 files without Mixxx: `mp3renamer_gui.exe`, `mp3renamer_cli.exe`, the `mp3rename` command. It has its own releases (`renamer-vX.Y.Z`), updates and data folder and is built from the same core as MP3 Standardizer.
+- **MP3 Doctor**, a separate program that only checks and heals the Mixxx database: `mp3doctor_gui.exe`, `mp3doctor_cli.exe`, the `mp3doctor` command. It also reads the log of MP3 Renamer.
+- The check compares the whole library with the disk, not only the log: finds files moved by hand, lists missing tracks, unavailable drives and unknown files, and with `--deep` files without MP3 audio.
 - **Check and heal an interrupted process** (button and `mp3std heal`): finds unfinished steps, renames missing in the Mixxx database, moved folders, and the duplicates and missing tracks left by a Mixxx rescan. Shows what it found first and changes nothing until confirmed.
 - **Interrupted runs can be continued** from the same file after a crash, a closed window, a power cut, a disconnected drive or a full disk, without selecting files again: a button in the window, `resume` on the command line. Files with errors are tried again.
 - **Stop after the current file** button; closing the window does the same. Progress shows counters, speed and remaining time.

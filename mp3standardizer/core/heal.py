@@ -16,7 +16,8 @@ from ..i18n import tr
 from . import fsutil as fs
 from . import mixxx as mx
 from . import updater as up
-from .instance import work_lock
+from .audit import audit
+from .instance import old_version_running, old_version_text, work_lock
 from .session import is_run_active, unfinished_sessions
 
 
@@ -30,7 +31,7 @@ def open_steps(log_path, sessions=()):
     The step an unfinished run stopped at is left out: continuing the run settles it.
     """
     pending = {}
-    for entry in fs.load_jsonl(log_path):
+    for entry in fs.load_logs(log_path):
         if not entry.get('old_path') or entry.get('action') not in ('rename', 'merged_away'):
             continue
         if entry.get('status') == 'pending':
@@ -101,7 +102,7 @@ def _endings(steps):
 
 def _leftover_files(log_path, sessions):
     """Temporary files in the folders the log and the sessions know about."""
-    folders = {os.path.dirname(mx.from_db_path(e[field])) for e in fs.load_jsonl(log_path)
+    folders = {os.path.dirname(mx.from_db_path(e[field])) for e in fs.load_logs(log_path)
                for field in ('old_path', 'new_path') if e.get(field)}
     for session in sessions:
         folders.update(os.path.dirname(path) for path in session.files)
@@ -120,14 +121,15 @@ def _leftover_files(log_path, sessions):
     return found
 
 
-def diagnose(db_path=None, log_path=None, scan_library=True):
-    """Find what is broken. Changes nothing."""
+def diagnose(db_path=None, log_path=None, scan_library=True, deep=False, progress=None, should_stop=None):
+    """Find what is broken. Changes nothing. `deep` also reads every MP3 file (see core.audit)."""
     log_path = os.path.abspath(log_path or mx.default_rename_log())
     db_path = os.path.abspath(db_path or mx.default_mixxx_db())
     sessions = unfinished_sessions()
     result = {'log_path': log_path, 'db_path': db_path, 'scan_library': scan_library,
-              'sessions': sessions, 'steps': [], 'leftovers': [], 'plan': None, 'db_error': '',
-              'active': is_run_active(), 'mixxx_running': mx.is_mixxx_running()}
+              'sessions': sessions, 'steps': [], 'leftovers': [], 'plan': None, 'db_error': '', 'library': None,
+              'old_version': old_version_running(), 'mixxx_running': mx.is_mixxx_running()}
+    result['active'] = result['old_version'] or is_run_active()
     if result['active']:
         return result
     steps = open_steps(log_path, sessions)
@@ -153,7 +155,12 @@ def diagnose(db_path=None, log_path=None, scan_library=True):
         result['steps'].append({'entry': entry, 'verdict': verdict, 'path': path})
     result['leftovers'] = _leftover_files(log_path, sessions)
     try:
-        result['plan'] = up.build_plan(db_path, log_path, scan_library, _endings(result['steps']))
+        endings = _endings(result['steps'])
+        result['plan'] = up.build_plan(db_path, log_path, scan_library, endings)
+        result['library'] = audit(db_path, {item['loc_id'] for item in result['plan']['items']}, scan_library,
+                                  deep, progress, should_stop)
+        if result['library']['moved']:
+            result['plan'] = up.build_plan(db_path, log_path, scan_library, endings + result['library']['moved'])
     except Exception as ex:
         result['db_error'] = str(ex)
     return result
@@ -164,6 +171,7 @@ def counts(diagnosis):
     steps = diagnosis['steps']
     plan = diagnosis['plan']
     numbers = up.plan_counts(plan or {})
+    library = diagnosis['library'] or {}
     return {
         'unfinished_runs': len(diagnosis['sessions']),
         'open_steps': sum(1 for s in steps if s['verdict'] != 'unclear'),
@@ -171,6 +179,11 @@ def counts(diagnosis):
         'leftovers': len(diagnosis['leftovers']),
         'database_changes': up.plan_changes(plan) if plan else 0,
         'database': numbers,
+        'moved': len(library.get('moved', ())),
+        'missing': len(library.get('missing', ())),
+        'offline': len(library.get('offline', ())),
+        'damaged': len(library.get('damaged', ())),
+        'not_in_database': len(library.get('not_in_database', ())),
         'manual': numbers['conflicts'] + numbers['not_found']
         + sum(1 for s in steps if s['verdict'] == 'unclear'),
     }
@@ -184,11 +197,14 @@ def can_heal(diagnosis):
 def is_healthy(diagnosis):
     c = counts(diagnosis)
     return not (can_heal(diagnosis) or c['unfinished_runs'] or c['manual'] or diagnosis['db_error']
-                or diagnosis['active'])
+                or diagnosis['active'] or c['missing'] or c['offline'] or c['damaged']
+                or (diagnosis['library'] or {}).get('integrity', 'ok') != 'ok')
 
 
 def format_diagnosis(diagnosis, with_details=True):
     """Report for the window and the command line."""
+    if diagnosis['old_version']:
+        return old_version_text()
     if diagnosis['active']:
         return tr('Files are being processed in another window. Wait until it finishes or stop it first.')
     c, lines = counts(diagnosis), []
@@ -214,9 +230,20 @@ def format_diagnosis(diagnosis, with_details=True):
         (tr('Database: duplicates created by a Mixxx rescan: {n}'), c['database']['delete_auto_duplicate']),
         (tr('Database: records of merged files to delete: {n}'), c['database']['delete_merged']),
         (tr('Database: rows that refer to missing tracks: {n}'), c['database']['orphans']),
+        (tr('Files found in another folder by name and size: {n}'), c['moved']),
         (tr('Needs your decision, will not be changed: {n}'), c['manual']),
+        (tr('Tracks whose files were not found anywhere: {n}'), c['missing']),
+        (tr('Tracks on a drive or in a folder that is not available now: {n}'), c['offline']),
+        (tr('MP3 files that cannot be read: {n}'), c['damaged']),
+        (tr('MP3 files that Mixxx does not know yet (it adds them when it rescans the library): {n}'),
+         c['not_in_database']),
     )
     lines += [text.replace('{n}', str(number)) for text, number in rows if number]
+    library = diagnosis['library'] or {}
+    if library:
+        lines.insert(1, tr('Tracks checked: {n}', n=library['tracks']))
+    if library.get('integrity', 'ok') != 'ok':
+        lines.append(tr('The Mixxx database is damaged: {error}', error=library['integrity']))
     if diagnosis['db_error']:
         lines.append(tr('The Mixxx database was not checked: {error}', error=diagnosis['db_error']))
     if c['database_changes'] and diagnosis['mixxx_running'] is not False:
@@ -229,6 +256,10 @@ def format_diagnosis(diagnosis, with_details=True):
         lines += [''] * bool(diagnosis['leftovers']) + diagnosis['leftovers']
         if diagnosis['plan'] and (c['database_changes'] or c['database']['conflicts'] or c['database']['not_found']):
             lines += ['', up.format_plan(diagnosis['plan'])]
+        for title, key in ((tr('Files not found:'), 'missing'), (tr('Not available now:'), 'offline'),
+                           (tr('Cannot be read:'), 'damaged'), (tr('Not in the database:'), 'not_in_database')):
+            if library.get(key):
+                lines += ['', title] + ['  ' + path for path in library[key]]
     return '\n'.join(lines).rstrip()
 
 
@@ -248,6 +279,8 @@ def _heal(diagnosis, log):
         fs.append_jsonl(log_path, final)
         result['steps'] += 1
         log(tr('[LOG COMPLETED] {path}: {status}', path=final['old_path'], status=final['status']))
+    for entry in (diagnosis['library'] or {}).get('moved', ()):
+        fs.append_jsonl(log_path, entry)
     for path in diagnosis['leftovers']:
         fs.remove_quietly(path)
         if os.path.exists(path):

@@ -30,5 +30,6 @@ jobs:
         run: |
           mp3std --version
           mp3rename --version
+          mp3doctor --version
       - name: Check language packs
         run: python tools/i18n_tool.py check

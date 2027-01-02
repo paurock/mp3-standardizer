@@ -15,6 +15,7 @@ import sqlite3
 import time
 
 from ..i18n import N_, tr
+from . import fsutil as fs
 from . import mixxx as mx
 from .instance import work_lock
 from .paths import reports_dir
@@ -170,7 +171,7 @@ def can_delete_track_now(con, item):
 
 
 def load_log_entries(log_path, extra=()):
-    raw = mx.load_jsonl(log_path) + list(extra)
+    raw = fs.load_logs(log_path) + list(extra)
     renames, merges, pending = [], [], {}
     for i, e in enumerate(raw):
         e = dict(e)
@@ -271,6 +272,8 @@ class _Planner:
             self.by_old.setdefault(mx.norm_key(event['old_path']), []).append(event)
         for event in renames:
             self.by_new.setdefault(mx.norm_key(event['new_path']), []).append(event)
+            if event.get('moved_only'):
+                continue
             base = (event.get('old_basename') or mx.path_basename(event['old_path'])).lower()
             self.by_old_base.setdefault(base, []).append(event)
 
@@ -546,7 +549,8 @@ class _Planner:
             warnings.append(tr('the file audio_md5 does not match the log (the file changed after '
                                'standardization)'))
         path_changed = track['location'] != new_location
-        meta, changes = compute_meta_updates(info, track)
+        # a file that was only moved keeps the metadata the user has in Mixxx
+        meta, changes = ({}, []) if place['event'].get('moved_only') else compute_meta_updates(info, track)
         flags = bool(track.get('fs_deleted') or track.get('needs_verification'))
         if not path_changed and not meta and not flags:
             return

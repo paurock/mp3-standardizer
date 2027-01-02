@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""One running window per data folder, and one writer at a time.
+"""One running window per program and data folder, and one writer at a time.
 
   * Instance    - the window that owns <data>/instance.lock. A second launch finds
     the lock taken, sends ACTIVATE to the owner and exits. The OS releases the lock
@@ -20,7 +20,7 @@ import time
 
 from ..i18n import tr
 from . import fsutil as fs
-from . import paths
+from . import paths, product
 
 ANSWER_TIMEOUT = 6.0
 MAX_LOG_BYTES = 1024 * 1024
@@ -53,6 +53,8 @@ def work_lock():
         if _work['count'] and _work['owner'] != threading.get_ident():
             raise SystemExit(_busy_text())
         if not _work['count']:
+            if old_version_running():
+                raise SystemExit(old_version_text())
             os.makedirs(paths.app_data_dir(), exist_ok=True)
             lock = fs.FileLock(_path('work.lock'))
             if not lock.acquire():
@@ -67,6 +69,21 @@ def work_lock():
             if not _work['count']:
                 _work['lock'].release()
                 _work.update(lock=None, owner=None)
+
+
+def old_version_running():
+    """True if a window of MP3 Standardizer older than 1.2.0 is open: it does not know about the locks.
+
+    A window of this version is two processes of the EXE: the program and its starter.
+    """
+    if os.environ.get('MP3STANDARDIZER_DATA_DIR') or product.current() is product.RENAMER:
+        return False
+    ours = 2 if is_running(product.STANDARDIZER) else 0
+    return paths.count_processes(product.STANDARDIZER.gui_asset) > ours
+
+
+def old_version_text():
+    return tr('An older version of MP3 Standardizer is running. Wait until it finishes, close it and try again.')
 
 
 def _busy_text():
@@ -87,7 +104,7 @@ class Instance:
     def acquire(cls):
         """Become the owner. Returns None if another window owns this data folder."""
         os.makedirs(paths.app_data_dir(), exist_ok=True)
-        lock = fs.FileLock(_path('instance.lock'))
+        lock = fs.FileLock(_path(product.current().instance_name + '.lock'))
         if not lock.acquire():
             return None
         instance = cls(lock)
@@ -100,11 +117,11 @@ class Instance:
         self.server.bind(('127.0.0.1', 0))
         self.server.listen(8)
         info = {'pid': os.getpid(), 'port': self.server.getsockname()[1], 'key': self.key}
-        tmp = _path('instance.json.tmp')
+        tmp = _path(product.current().instance_name + '.json.tmp')
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
         with os.fdopen(os.open(tmp, flags, 0o600), 'w', encoding='utf-8') as f:
             json.dump(info, f)
-        os.replace(tmp, _path('instance.json'))
+        os.replace(tmp, _path(product.current().instance_name + '.json'))
         threading.Thread(target=self._accept, daemon=True).start()
 
     def _accept(self):
@@ -140,14 +157,14 @@ class Instance:
     def close(self):
         if self.server is not None:
             self.server.close()
-        fs.remove_quietly(_path('instance.json'))
+        fs.remove_quietly(_path(product.current().instance_name + '.json'))
         self.lock.release()
         log_event('EXIT')
 
 
 def _owner():
     try:
-        with open(_path('instance.json'), encoding='utf-8') as f:
+        with open(_path(product.current().instance_name + '.json'), encoding='utf-8') as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -171,9 +188,10 @@ def send(command, args=(), wait=ANSWER_TIMEOUT):
             time.sleep(0.2)
 
 
-def is_running():
-    """True if a window owns this data folder right now."""
-    path = _path('instance.lock')
+def is_running(program=None):
+    """True if a window of this (or the given) program owns the data folder right now."""
+    name = (program or product.current()).instance_name
+    path = _path(name + '.lock')
     if not os.path.exists(path):
         return False
     lock = fs.FileLock(path)

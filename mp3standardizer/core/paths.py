@@ -38,11 +38,12 @@ def _env_path(name):
 # --------------------------------------------------------------------------- application folders
 
 
-def app_data_dir():
+def app_data_dir(program=None):
     """Application data folder (settings, rename log, reports).
 
     The folder name is MP3Standardizer for the full program and MP3Renamer for
-    the standalone one, so the two never share settings or logs.
+    the standalone one, so the two never share settings or logs. MP3 Doctor uses
+    the folder of MP3 Standardizer: it works with the same log.
 
     Windows: %LOCALAPPDATA%\\<name> (or ~\\AppData\\Local\\<name>)
     macOS:   ~/Library/Application Support/<name>
@@ -58,11 +59,11 @@ def app_data_dir():
         base = os.path.join(_home(), 'Library', 'Application Support')
     else:
         base = (os.environ.get('XDG_DATA_HOME') or '').strip() or os.path.join(_home(), '.local', 'share')
-    return os.path.join(base, product.current().data_dir_name)
+    return os.path.join(base, (program or product.current()).data_dir_name)
 
 
 def settings_path():
-    return os.path.join(app_data_dir(), 'settings.json')
+    return os.path.join(app_data_dir(), product.current().settings_name)
 
 
 def default_rename_log():
@@ -71,6 +72,15 @@ def default_rename_log():
     if env:
         return env
     return os.path.join(app_data_dir(), 'rename_log.jsonl')
+
+
+def other_rename_logs(log_path):
+    """Logs to read together with the default one: files renamed by MP3 Renamer are in its own log."""
+    if _env_path('MP3STANDARDIZER_DATA_DIR') or _env_path('MP3STANDARDIZER_LOG') \
+            or os.path.abspath(log_path) != os.path.abspath(default_rename_log()):
+        return []
+    path = os.path.join(app_data_dir(product.RENAMER), 'rename_log.jsonl')
+    return [path] if os.path.isfile(path) and os.path.abspath(path) != os.path.abspath(log_path) else []
 
 
 def reports_dir():
@@ -166,6 +176,19 @@ def _windows_mixxx_running():
                          capture_output=True, text=True, errors='ignore',
                          creationflags=flags, timeout=10)
     return 'mixxx.exe' in ((out.stdout or '') + ' ' + (out.stderr or '')).lower()
+
+
+def count_processes(image):
+    """Number of Windows processes with this EXE name (0 on other systems or if unknown)."""
+    if PLATFORM != 'win32':
+        return 0
+    try:
+        out = subprocess.run(['tasklist', '/NH', '/FO', 'CSV', '/FI', f'IMAGENAME eq {image}'],
+                             capture_output=True, text=True, errors='ignore',
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=10)
+    except Exception:
+        return 0
+    return (out.stdout or '').lower().count(f'"{image.lower()}"')
 
 
 def _linux_proc_mixxx_running():

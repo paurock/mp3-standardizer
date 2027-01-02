@@ -7,6 +7,8 @@ import os
 import posixpath
 import shutil
 
+from . import paths
+
 # Errors after which continuing makes no sense: the disk is full, read-only or gone.
 _FATAL_ERRNOS = {getattr(errno, name) for name in
                  ('ENOSPC', 'EDQUOT', 'EIO', 'EROFS', 'ENODEV', 'ENXIO') if hasattr(errno, name)}
@@ -188,6 +190,28 @@ def load_jsonl(path):
             if isinstance(o, dict):
                 out.append(o)
     return out
+
+
+def load_logs(log_path):
+    """Entries of the rename log in the order of time, with those of MP3 Renamer if it was used.
+
+    Unfinished steps of the other program are left out: it completes them itself.
+    """
+    entries = load_jsonl(log_path)
+    others = paths.other_rename_logs(log_path) if log_path else []
+    if not others:
+        return entries
+    timed, last = [], ''
+    for entry in entries:
+        last = max(last, str(entry.get('ts') or ''))  # keeps the order of the file
+        timed.append((last, entry))
+    for other in others:
+        last = ''
+        for entry in load_jsonl(other):
+            last = max(last, str(entry.get('ts') or ''))
+            if entry.get('status') != 'pending':
+                timed.append((last, entry))
+    return [entry for _, entry in sorted(timed, key=lambda item: item[0])]
 
 
 def unique_dest_path(folder, filename):
