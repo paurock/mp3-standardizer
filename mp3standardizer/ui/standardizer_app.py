@@ -108,9 +108,15 @@ def _run_window(state, library_factory):
     ttk.Checkbutton(opts, text=tr('Skip files that an earlier run has already processed'),
                     variable=skip_var).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
     prefer_cued_var = tk.BooleanVar(value=bool(settings.get('prefer_cued_conflict', False)))
+    prefer_bitrate_var = tk.BooleanVar(value=bool(settings.get('prefer_bitrate_conflict', False)))
+    ttk.Label(opts, text=tr('If two files get the same name, keep automatically (the other one is deleted for '
+                            'good):')).grid(row=4, column=0, columnspan=2, sticky='w', pady=(12, 0))
     if has_library:
-        ttk.Checkbutton(opts, text=tr('On a conflict, automatically keep the file with more Mixxx cues (the other one is deleted for good)'),
-                        variable=prefer_cued_var).grid(row=4, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        ttk.Checkbutton(opts, text=tr('the file with more Mixxx cues'), variable=prefer_cued_var).grid(
+            row=5, column=0, columnspan=2, sticky='w', padx=(16, 0), pady=(6, 0))
+    ttk.Checkbutton(opts, text=(tr('the file with the higher bitrate (if the number of cues is the same)')
+                                if has_library else tr('the file with the higher bitrate')),
+                    variable=prefer_bitrate_var).grid(row=6, column=0, columnspan=2, sticky='w', padx=(16, 0), pady=(6, 0))
 
     btns = ttk.Frame(root, padding=(10, 8))
     btns.grid(row=2, column=0, sticky='ew')
@@ -203,10 +209,12 @@ def _run_window(state, library_factory):
             return
         remember_folder(folder)
         settings['prefer_cued_conflict'] = bool(prefer_cued_var.get())
+        settings['prefer_bitrate_conflict'] = bool(prefer_bitrate_var.get())
         save_settings(settings)
         run(folder, recursive=recursive_var.get(), number=number_var.get(), online=online_var.get(),
             preview=preview_var.get(), skip_processed=skip_var.get(),
-            prefer_cued=has_library and prefer_cued_var.get(), session_meta={'kind': 'standardize'})
+            prefer_cued=has_library and prefer_cued_var.get(),
+            prefer_bitrate=prefer_bitrate_var.get(), session_meta={'kind': 'standardize'})
 
     def offer_resume():
         session = ask_to_resume(root, pipeline=False)

@@ -925,8 +925,8 @@ def _fmt_file_side(side, show_db=True):
         lines.append(f"    track={_short_val(info.get('track'))}; album_artist={_short_val(info_text_tag(info, 'TPE2'))}; "
                      f"composer={_short_val(info_text_tag(info, 'TCOM'))}; grouping={_short_val(info_text_tag(info, 'TIT1'))}")
         if info.get('duration'):
-            lines.append(tr('    duration: {duration:.2f} s; cover: {apic}',
-                            duration=info.get('duration'),
+            lines.append(tr('    duration: {duration:.2f} s; bitrate: {bitrate:.0f} kbit/s; cover: {apic}',
+                            duration=info.get('duration'), bitrate=side_bitrate(side),
                             apic=tr('available') if info.get('apic') else tr('no')))
     if not show_db:
         return lines
@@ -1103,20 +1103,68 @@ def _can_combine(winner, loser):
     return not (b.get('bpm_lock') and a.get('bpm') and a.get('beats') != b.get('beats'))
 
 
-def preferred_cue_winner(current, existing):
-    """Return the side with more user cues: 'current' or 'existing'.
+LENGTH_TOLERANCE = 3.0      # seconds; a bigger difference means another version of the track
+BITRATE_TOLERANCE = 1.05    # 320 and 318 kbit/s are the same quality
 
-    `None` means "ask the user": the numbers are equal, the cues of a side are not known, or both sides have a
-    different rating, color, comment or locked beatgrid.
+
+def side_length(side):
+    """Length of the audio of a conflict side in seconds, or 0 if unknown."""
+    return ((side or {}).get('info') or {}).get('duration') or 0
+
+
+def side_bitrate(side):
+    """Average bitrate of a conflict side in kbit/s (also correct for VBR), or 0 if unknown."""
+    length = side_length(side)
+    return len(side['info'].get('audio') or b'') * 8 / length / 1000 if length else 0
+
+
+def _has_user_data(side):
+    full = (side or {}).get('full') or {}
+    library = full.get('library') or {}
+    return bool(full.get('playlists') or full.get('crates')
+                or any(library.get(field) for field in ('rating', 'timesplayed', 'comment', 'color')))
+
+
+def automatic_winner(current, existing, by_cues=False, by_bitrate=False):
+    """The side of a name conflict to keep without asking: 'current', 'existing' or None (ask).
+
+    `by_cues`: the side with more user cues. With `by_bitrate` too, the user is asked if that
+    side has the lower bitrate.
+    `by_bitrate`: with the same number of cues, the side with the higher bitrate; if the
+    bitrate is the same too, the files are equal and any of them will do.
+
+    The user is always asked if the lengths differ (another version of the track), if the cues
+    of a side are not known, or if user data of the other side would be lost.
     """
-    if (current or {}).get('uncertain') or (existing or {}).get('uncertain'):
+    sides = {'current': current or {}, 'existing': existing or {}}
+    if any(side.get('uncertain') for side in sides.values()):
         return None
-    ours, theirs = user_cue_count(current), user_cue_count(existing)
-    if ours == theirs:
+    length = {name: side_length(side) for name, side in sides.items()}
+    if all(length.values()) and abs(length['current'] - length['existing']) > LENGTH_TOLERANCE:
         return None
-    if ours > theirs:
-        return 'current' if _can_combine(current, existing) else None
-    return 'existing' if _can_combine(existing, current) else None
+    cues = {name: user_cue_count(side) for name, side in sides.items()}
+    bitrate = {name: side_bitrate(side) for name, side in sides.items()}
+
+    def better(name, other):
+        return bitrate[name] > bitrate[other] * BITRATE_TOLERANCE
+    if cues['current'] != cues['existing']:
+        winner = max(cues, key=cues.get)
+        loser = 'existing' if winner == 'current' else 'current'
+        if not by_cues or (by_bitrate and better(loser, winner)):
+            return None
+    else:
+        if not by_bitrate or not all(bitrate.values()):
+            return None
+        if better('current', 'existing'):
+            winner = 'current'
+        elif better('existing', 'current'):
+            winner = 'existing'
+        else:  # equal files: rather the one Mixxx knows, then the one that has the name already
+            winner = 'current' if sides['current'].get('in_db') and not sides['existing'].get('in_db') else 'existing'
+        loser = 'existing' if winner == 'current' else 'current'
+        if not sides[winner].get('in_db') and _has_user_data(sides[loser]):
+            return None  # there is no record to move the playlists and the rating to
+    return winner if _can_combine(sides[winner], sides[loser]) else None
 
 
 def _count(records):
@@ -1167,7 +1215,7 @@ def _earlier_paths(log_path):
 
 
 def process_folder(folder, recursive=False, number=False, online=True, preview=False, log=None, progress=None,
-                   conflict_resolver=None, files=None, prefer_cued=False, library=None,
+                   conflict_resolver=None, files=None, prefer_cued=False, prefer_bitrate=False, library=None,
                    session=None, session_meta=None, keep_session=False, should_stop=None,
                    skip_processed=False, conflicts_last=False, observer=None):
     """Process a folder or an explicit list of files (`files`).
@@ -1176,8 +1224,8 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
     unchecked some in the list. `folder` is then the common folder of the
     chosen files. No backup copies are made: a file is replaced atomically, and a
     file that loses a merge is deleted for good.
-    `prefer_cued` automatically keeps the side with more Mixxx cues of a
-    conflict (see preferred_cue_winner); with equal numbers the resolver decides.
+    `prefer_cued` and `prefer_bitrate` choose the side of a conflict with more Mixxx
+    cues or a higher bitrate (see automatic_winner); the resolver decides the rest.
     `library` is the DJ library the files may belong to (see core.library);
     without it the files are simply renamed on disk.
 
@@ -1198,7 +1246,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         with contextlib.nullcontext() if preview and session is None else work_lock():
             return _process_folder(
                 folder, recursive, number, online, preview, log or print, progress, conflict_resolver, files,
-                prefer_cued, library, session, session_meta, keep_session,
+                prefer_cued, prefer_bitrate, library, session, session_meta, keep_session,
                 should_stop or (lambda: False), skip_processed, conflicts_last, observer)
     finally:
         library.close()
@@ -1207,7 +1255,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
 
 
 def _process_folder(folder, recursive, number, online, preview, log, progress, conflict_resolver, files,
-                    prefer_cued, library, session, session_meta, keep_session, should_stop, skip_processed,
+                    prefer_cued, prefer_bitrate, library, session, session_meta, keep_session, should_stop, skip_processed,
                     conflicts_last, observer):
     resumed = session is not None
     if resumed:
@@ -1217,6 +1265,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         number = bool(session.options.get('number'))
         online = bool(session.options.get('online'))
         prefer_cued = bool(session.options.get('prefer_cued'))
+        prefer_bitrate = bool(session.options.get('prefer_bitrate'))
         skip_processed = bool(session.options.get('skip_processed'))
         session.requeue()
     folder = os.path.abspath(folder)
@@ -1284,7 +1333,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
             if not resumed:
                 session = Session.create(
                     run_id, files, folder,
-                    {'number': number, 'online': online, 'prefer_cued': prefer_cued,
+                    {'number': number, 'online': online, 'prefer_cued': prefer_cued, 'prefer_bitrate': prefer_bitrate,
                      'skip_processed': skip_processed}, report_dir, session_meta)
         except OSError as ex:
             raise SystemExit(tr('Could not prepare the run, no file was changed: {ex}', ex=ex))
@@ -1386,6 +1435,14 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
             current_to_orig.pop(fs.norm_key(old_path), None)
         renamed_now.append([new_path, old_path])
 
+    def done_earlier(path):
+        """An earlier run has finished this file, and it has not changed since."""
+        entry = processed_by_path.get(fs.norm_key(path))
+        try:
+            return bool(entry) and entry.get('new_size') == os.path.getsize(path)
+        except OSError:
+            return False
+
     def delete_loser(idx, path, entry, record):
         """Delete the file that lost a merge. This cannot be undone: no copy is made."""
         if preview:
@@ -1459,11 +1516,9 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                             'in_library': False, 'outside_library': False})
             reserved.get(dkey, set()).discard(os.path.normcase(bname))
             return
-        if skip_processed and not number:
-            entry = processed_by_path.get(fs.norm_key(old_abs))
-            if entry and entry.get('new_size') == os.path.getsize(old_abs):
-                skip_as_processed(bname)
-                return
+        if done_earlier(old_abs):
+            skip_as_processed(bname)
+            return
         try:
             info = read_mp3_info(old_abs)
         except Exception as e:
@@ -1683,14 +1738,18 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
             ctx['existing']['db_original'] = ex_orig
             ctx_text = format_conflict_text(ctx)
             decision = None
-            automatic_winner = (preferred_cue_winner(ctx['current'], ctx['existing'])
-                                if prefer_cued and not ex_error else None)
-            if automatic_winner:
-                decision = {'action': 'merge', 'winner': automatic_winner}
-                kept = tr('current file A') if automatic_winner == 'current' else tr('existing file B')
-                log(tr('[AUTO CONFLICT] {bname} -> {want_name}: cues {ours} (A) and {theirs} (B); kept {kept}',
-                       bname=bname, want_name=want_name, kept=kept, ours=user_cue_count(ctx['current']),
-                       theirs=user_cue_count(ctx['existing'])))
+            chosen = None if ex_error else automatic_winner(ctx['current'], ctx['existing'], prefer_cued,
+                                                            prefer_bitrate)
+            if chosen:
+                decision = {'action': 'merge', 'winner': chosen}
+                reason = tr('bitrate {ours:.0f} (A) and {theirs:.0f} (B) kbit/s', ours=side_bitrate(ctx['current']),
+                            theirs=side_bitrate(ctx['existing']))
+                if library.name:
+                    reason = tr('cues {ours} (A) and {theirs} (B)', ours=user_cue_count(ctx['current']),
+                                theirs=user_cue_count(ctx['existing'])) + ', ' + reason
+                log(tr('[AUTO CONFLICT] {bname} -> {want_name}: {reason}; kept {kept}', bname=bname,
+                       want_name=want_name, reason=reason,
+                       kept=tr('current file A') if chosen == 'current' else tr('existing file B')))
             elif preview or conflict_resolver is None:
                 decision = {'action': 'keep_both'}
             elif not last_pass:
@@ -1729,9 +1788,9 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                              'audio_md5': audio_md5, 'old_size': old_size, 'new_size': old_size,
                              'status': 'merged', 'in_library': in_library,
                              'outside_library': outside_library, 'path_changed': False,
-                             'cue_preference': bool(automatic_winner),
+                             'cue_preference': bool(chosen),
                              'loser_cues': user_cue_count(ctx['current']),
-                             'confirmed': not automatic_winner,
+                             'confirmed': not chosen,
                              'notes': [tr('merge: kept existing file B')]}
                     record = {'src': bname, 'dst': os.path.basename(existing_path), 'status': 'merged',
                               'notes': [tr('merge: kept file B ({basename}); file A was '
@@ -1772,9 +1831,9 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                              'audio_md5': ex_md5, 'old_size': loser_size, 'new_size': loser_size,
                              'status': 'merged', 'in_library': bool(ctx['existing'].get('in_db')),
                              'outside_library': False, 'path_changed': False,
-                             'cue_preference': bool(automatic_winner),
+                             'cue_preference': bool(chosen),
                              'loser_cues': user_cue_count(ctx['existing']),
-                             'confirmed': not automatic_winner,
+                             'confirmed': not chosen,
                              'notes': [tr('merge: kept current file A')]}
                     try:
                         delete_loser(idx, loser_path, entry, None)
@@ -1875,12 +1934,14 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         queue = [(idx, path, not conflicts_last) for idx, path in enumerate(files, 1)
                  if session is None or idx not in session.done]
         finished = n - len(queue)
+        instant = {idx for idx, path, _ in queue if done_earlier(path)}  # skipped without reading the file
+        work_left = len(queue) - len(instant)
         while queue:
             idx, path, last_pass = queue.pop(0)
             if progress:
                 progress(finished, n)
             if observer:
-                observer(dict(_count(records), file=path, done=finished, total=n))
+                observer(dict(_count(records), file=path, done=finished, total=n, work_left=work_left))
             if should_stop():
                 raise RunInterrupted(tr('Stopped. The run can be continued later from the same file.'))
             if not preview:
@@ -1905,6 +1966,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                                     'in_library': False, 'outside_library': False}]
                 reserved.setdefault(os.path.normcase(os.path.dirname(path)), set()).add(os.path.normcase(bname))
             finished += 1
+            work_left -= idx not in instant
             if session is not None:
                 session.write_done(idx, records[first:], renamed=renamed_now, removed=removed_now,
                                    retry=any(left_for_later))

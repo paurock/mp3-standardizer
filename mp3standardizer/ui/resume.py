@@ -36,3 +36,13 @@ def ask_to_stop(root):
         tr('Processing'),
         tr('Files are being processed. Stop after the current file and close the window? '
            'The run can be continued at the next launch.'), parent=root)
+
+
+def database_busy_text():
+    return tr('Do not close this window and do not open Mixxx: the database is being updated. It can take '
+              'several minutes.\nIf the update is interrupted, the database stays as it was and has to be updated again.')
+
+
+def warn_database_busy(root):
+    """The window cannot be closed now: the database is updated as a whole."""
+    messagebox.showwarning(tr('The Mixxx database is being updated'), database_busy_text(), parent=root)

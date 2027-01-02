@@ -26,7 +26,7 @@ def run_pipeline(files, folder=None, **options):
 def _run_pipeline(files, folder=None, *, do_db=False, number=False, online=True, preview=False,
                  db_path=None, log_path=None, backup_dir=None, old_dupes_dir=None,
                  scan_library=True, move_old=False, log=None, progress=None,
-                 conflict_resolver=None, stage=None, plan_ts=None, prefer_cued=False,
+                 conflict_resolver=None, stage=None, plan_ts=None, prefer_cued=False, prefer_bitrate=False,
                  session=None, should_stop=None, on_conflict='', skip_processed=False,
                  conflicts_last=False, observer=None):
     """Standardize the chosen files and (optionally) update the Mixxx database.
@@ -70,7 +70,7 @@ def _run_pipeline(files, folder=None, *, do_db=False, number=False, online=True,
     std = sd.process_folder(
         folder, recursive=False, number=number, online=online, preview=preview,
         log=log, progress=progress, conflict_resolver=conflict_resolver, files=files,
-        prefer_cued=prefer_cued, skip_processed=skip_processed, conflicts_last=conflicts_last,
+        prefer_cued=prefer_cued, prefer_bitrate=prefer_bitrate, skip_processed=skip_processed, conflicts_last=conflicts_last,
         observer=observer, library=mx.MixxxLibrary(db_path),
         session=session, should_stop=should_stop, keep_session=do_db_effective,
         session_meta={'kind': 'pipeline', 'do_db': do_db_effective, 'db_path': db_path, 'log_path': log_path,

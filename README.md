@@ -102,6 +102,7 @@ A file is marked **need review** when the year or album could not be determined,
 | Preview only | `--preview` | changes nothing |
 | Skip files that are already processed | `--reprocess` turns it off | by the rename log; on by default |
 | On a conflict, keep the file with more Mixxx cues | `--prefer-cued` | MP3 Standardizer only, off by default; the other file is deleted for good |
+| On a conflict, keep the file with the higher bitrate | `--prefer-bitrate` | if the number of cues is the same; off by default; the other file is deleted for good |
 
 ### No backups
 
@@ -122,13 +123,23 @@ If two files in one folder would get the same name, a comparison window opens:
 
 The command line keeps both files, or skips the file with `--on-conflict skip`.
 
-**Keeping the file with more cues automatically.** With the option on, the file with more cues is kept, the other one is deleted, and no window opens. Details:
+**Choosing automatically.** Two options answer for you; the other file is deleted without a copy. What happens with both on:
 
-- only cues you set count: hotcues, saved loops and jumps. Mixxx adds the main cue, intro and outro to analyzed tracks by itself, so those are ignored;
-- with the same number of cues (or none) the usual window opens. It also opens if the cues of a file are not known, for example after it was moved by hand;
-- the cues of the deleted file are dropped. Its playlists, crates and play count go to the kept track, and so do the rating, color and comment if the kept one has none;
-- the window also opens if both files have a different rating, color, comment or locked beatgrid;
-- if you add cues to the record of the deleted file before the database is updated, the record stays and is reported as a conflict.
+| The two files | Result |
+|---|---|
+| Lengths differ by more than 3 seconds | the window opens: probably different versions of the track |
+| One has more cues, its bitrate is the same or higher | that file is kept |
+| One has more cues, but the other has a higher bitrate | the window opens |
+| The same number of cues, different bitrate | the file with the higher bitrate is kept |
+| The same number of cues and the same bitrate | either is kept, the files are equal |
+
+With only **more cues** on, the bitrate is not looked at, and the window opens if the numbers are equal. With only **higher bitrate** on, the window opens if the numbers of cues differ.
+
+- Only cues you set count: hotcues, saved loops and jumps. Mixxx adds the main cue, intro and outro to analyzed tracks by itself, so those are ignored.
+- The bitrate is the average of the file; differences below 5 % do not count. The program cannot tell a real 320 kbit/s file from one converted from a worse source.
+- The cues of the deleted file are dropped. Its playlists, crates and play count go to the kept track, and so do the rating, color and comment if the kept one has none.
+- The window also opens if something would be lost: both files have a different rating, color, comment or locked beatgrid; the better file is not in Mixxx, but the other one has playlists or a rating; the cues of a file are not known, for example after it was moved by hand.
+- If you add cues to the record of the deleted file before the database is updated, the record stays and is reported as a conflict.
 
 ---
 

@@ -11,6 +11,7 @@ from ..core.updater import integrity_text
 from ..i18n import tr
 from . import dialogs as messagebox
 from . import single_instance, theme
+from .resume import database_busy_text, warn_database_busy
 
 
 def run_gui():
@@ -131,7 +132,7 @@ def _run_window(instance):
     detail.configure(yscrollcommand=dscr.set)
 
     q = queue.Queue()
-    state = {'plan': None, 'items': []}
+    state = {'plan': None, 'items': [], 'applying': False}
 
     def set_detail(text):
         detail.configure(state='normal')
@@ -188,6 +189,7 @@ def _run_window(instance):
         try:
             while True:
                 item = q.get_nowait()
+                state['applying'] = False
                 if item[0] == 'plan':
                     check_btn.configure(state='normal')
                     fill_plan(item[1])
@@ -270,7 +272,9 @@ def _run_window(instance):
             return
         check_btn.configure(state='disabled')
         apply_btn.configure(state='disabled')
+        state['applying'] = True
         status.set(tr('Applying…'))
+        set_detail(database_busy_text())
         move_old = bool(move_old_var.get())
 
         def worker():
@@ -283,6 +287,7 @@ def _run_window(instance):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    root.protocol('WM_DELETE_WINDOW', lambda: warn_database_busy(root) if state['applying'] else root.destroy())
     tree.bind('<<TreeviewSelect>>', on_select)
     check_btn.configure(command=start_check)
     apply_btn.configure(command=start_apply)

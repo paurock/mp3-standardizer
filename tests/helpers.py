@@ -11,11 +11,21 @@ from mp3standardizer.core import standardize as sd  # noqa: E402
 from tests.test_mixxx_integration import _make_minimal_db  # noqa: E402
 
 
-def make_mp3(path, artist, title, seed):
+def mpeg_audio(seed, kbps, seconds):
+    """Valid MPEG-1 Layer III frames (44.1 kHz) with the given bitrate and length."""
+    index = {128: 9, 192: 11, 256: 13, 320: 14}[kbps]
+    body = hashlib.sha256(str(seed).encode()).digest().replace(b'\xff', b'\x00')
+    frame = bytes((0xFF, 0xFB, index << 4, 0)) + body * 40
+    return frame[:144000 * kbps // 44100] * round(seconds * 44100 / 1152)
+
+
+def make_mp3(path, artist, title, seed, kbps=None, seconds=10):
     """Write a small MP3: an ID3v2.3 tag and fake audio that depends on `seed`."""
     frames = b''.join(sd.make_text(fid, text) for fid, text in
                       (('TIT2', title), ('TPE1', artist), ('TALB', 'Album'), ('TCON', 'Pop')))
     audio = b'\xff\xfb\x90\x00' + hashlib.sha256(str(seed).encode()).digest() * 40
+    if kbps:
+        audio = mpeg_audio(seed, kbps, seconds)
     with open(path, 'wb') as f:
         f.write(b'ID3\x03\x00\x00' + sd.make_syncsafe(len(frames)) + frames + audio)
 

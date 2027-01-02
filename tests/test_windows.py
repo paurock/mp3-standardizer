@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -110,6 +111,31 @@ class WindowTests(unittest.TestCase):
         self.wait(root, app)
         self.assertEqual(sorted(os.listdir(self.music)), [f'Artist - Song {n}.mp3' for n in range(3)])
         app._on_close()
+
+    def test_window_cannot_be_closed_during_the_database_update(self):
+        root, app = self.open_pipeline()
+        release, entered = threading.Event(), threading.Event()
+
+        def slow_apply(*_args, **_kwargs):
+            entered.set()
+            release.wait(20)
+            raise RuntimeError('stopped by the test')
+        with mock.patch('mp3standardizer.core.pipeline.up.build_plan', side_effect=slow_apply), \
+                mock.patch('tkinter.messagebox.showwarning') as warning:
+            app._start_run()
+            self.pump(root, lambda: entered.is_set() and app.database_busy)
+            self.assertEqual(app.final_title_var.get(), 'The Mixxx database is being updated')
+            self.assertIn('Do not close', app.final_msg_var.get())
+            self.assertTrue(app.stop_btn.instate(['disabled']))
+            app._on_close()
+            warning.assert_called_once()
+            self.assertFalse(app.closed or app.close_requested or app.stop_event.is_set())
+            app._rebuild()  # the language can still be changed
+            self.assertIn('Do not close', app.final_msg_var.get())
+            release.set()
+            self.wait(root, app)
+        app._on_close()
+        self.assertTrue(app.closed)
 
     def pump(self, root, condition, seconds=20):
         deadline = time.time() + seconds

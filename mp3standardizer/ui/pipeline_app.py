@@ -14,6 +14,7 @@ from tkinter import ttk
 
 from .. import __version__
 from ..core import heal
+from ..core.eta import RunClock, format_clock, format_duration
 from ..core import mixxx as mx
 from ..core import updater as up
 from ..core.pipeline import (collect_folder_mp3s, collect_selected_mp3s, common_folder,
@@ -26,7 +27,7 @@ from . import file_picker, single_instance, theme
 from .conflict_dialog import show_conflict_dialog
 from .heal_dialog import HealDialog
 from .language import LanguageSelector
-from .resume import ask_to_stop
+from .resume import ask_to_stop, database_busy_text, warn_database_busy
 from .update_dialog import maybe_show_update
 
 STEPS = (N_('Select tracks'), N_('Track list'), N_('Mixxx database'), N_('Done'))
@@ -43,6 +44,8 @@ class PipelineApp:
         self.q = queue.Queue()
         self.prefer_cued_var = tk.BooleanVar(
             value=bool(self.settings.get('prefer_cued_conflict', False)))
+        self.prefer_bitrate_var = tk.BooleanVar(
+            value=bool(self.settings.get('prefer_bitrate_conflict', False)))
         self.skip_var = tk.BooleanVar(value=True)
         self.recursive_var = tk.BooleanVar(value=False)
         self.number_var = tk.BooleanVar(value=False)
@@ -63,6 +66,7 @@ class PipelineApp:
         self.details_visible = False
         self.banner_problem = ''
         self.result = None        # (method, arguments) that shows the end of the last run
+        self.database_busy = False
         self.progress = {}        # the last progress messages of the current run
         self._tick = 0
 
@@ -193,17 +197,23 @@ class PipelineApp:
             opts, text=tr('Look up album / year / genre / cover in Deezer and iTunes'),
             variable=self.online_var).grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Checkbutton(
-            opts, text=tr('On a conflict, automatically keep the file with more Mixxx cues (the other one is deleted for good)'),
-            variable=self.prefer_cued_var, command=self._save_preferences
-        ).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
-        ttk.Checkbutton(
             opts, text=tr('Skip files that an earlier run has already processed'), variable=self.skip_var
-        ).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        ).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        ttk.Label(opts, text=tr('If two files get the same name, keep automatically (the other one is deleted for '
+                                'good):')).grid(row=3, column=0, columnspan=2, sticky='w', pady=(12, 0))
+        ttk.Checkbutton(
+            opts, text=tr('the file with more Mixxx cues'),
+            variable=self.prefer_cued_var, command=self._save_preferences
+        ).grid(row=4, column=0, columnspan=2, sticky='w', padx=(16, 0), pady=(6, 0))
+        ttk.Checkbutton(
+            opts, text=tr('the file with the higher bitrate (if the number of cues is the same)'),
+            variable=self.prefer_bitrate_var, command=self._save_preferences
+        ).grid(row=5, column=0, columnspan=2, sticky='w', padx=(16, 0), pady=(6, 0))
         ttk.Label(
             opts, style='Muted.TLabel', wraplength=900, justify='left',
             text=tr('Tracks are numbered in the order the files were added. The audio is never '
                     'changed, only the name, tags and cover.')).grid(
-            row=4, column=0, columnspan=2, sticky='w', pady=(8, 0))
+            row=6, column=0, columnspan=2, sticky='w', pady=(8, 0))
 
     def _build_step2(self):
         f = self._make_step_frame()
@@ -310,7 +320,7 @@ class PipelineApp:
         ttk.Label(self.run_frame, textvariable=self.counts_var, style='Bold.TLabel').pack(anchor='w', pady=(4, 0))
         self.run_hint_var = tk.StringVar(value='')
         ttk.Label(
-            self.run_frame, textvariable=self.run_hint_var, style='Muted.TLabel',
+            self.run_frame, textvariable=self.run_hint_var,
             wraplength=900, justify='left').pack(anchor='w', pady=(4, 0))
         self.stop_btn = ttk.Button(self.run_frame, text=tr('Stop after the current file'), command=self._stop_run)
         self.stop_btn.pack(anchor='w', pady=(10, 0))
@@ -526,10 +536,14 @@ class PipelineApp:
     def _save_preferences(self):
         self.settings = load_settings()  # the language may have been saved meanwhile
         self.settings['prefer_cued_conflict'] = bool(self.prefer_cued_var.get())
+        self.settings['prefer_bitrate_conflict'] = bool(self.prefer_bitrate_var.get())
         save_settings(self.settings)
 
     def _on_close(self):
         self._save_preferences()
+        if self.running and self.database_busy:
+            warn_database_busy(self.root)
+            return
         if self.running:
             if not self.stop_event.is_set() and ask_to_stop(self.root):
                 self.close_requested = True
@@ -768,16 +782,18 @@ class PipelineApp:
         self._save_preferences()
         self._run(files, folder, do_db=do_db, number=bool(self.number_var.get()),
                   online=bool(self.online_var.get()), skip_processed=bool(self.skip_var.get()),
-                  prefer_cued=bool(self.prefer_cued_var.get()))
+                  prefer_cued=bool(self.prefer_cued_var.get()),
+                  prefer_bitrate=bool(self.prefer_bitrate_var.get()))
 
     def _run(self, files, folder, **options):
         """Run the pipeline in a worker thread and show its progress."""
         self.stop_event.clear()
         self.resumable = False
         self.running = True
+        self.database_busy = False
         self.result = None
         self.progress = {'prog': (self._show_position, (0, len(files)))}
-        self.run_started = None  # (time, files done) at the first report: for the time estimate
+        self.clock = RunClock()
         self._reset_log()
         self._show_running()
         self._show_position(0, len(files))
@@ -839,28 +855,33 @@ class PipelineApp:
     def _show_stage(self, text, mode):
         self.stage_var.set(text)
         self.prog.stop()
-        if mode == 'busy':
-            self.stop_btn.configure(state='disabled')  # the database is updated as a whole
+        self.database_busy = mode == 'busy'
+        if self.database_busy:  # the database is updated as a whole
+            self.final_title_lbl.configure(style='FinalWarn.FinalTitle.TLabel')
+            self.final_title_var.set(tr('The Mixxx database is being updated'))
+            self.final_msg_var.set(database_busy_text())
+            self.stop_btn.configure(state='disabled')
+            self._show_time()
             self.prog.configure(mode='indeterminate')
             self.prog.start(12)
         else:
             self.prog.configure(mode='determinate')
 
     def _show_progress(self, state):
-        now = time.monotonic()
-        if self.run_started is None:
-            self.run_started = (now, state['done'])
-        text = tr('Processed {updated} / already standard {skipped} / need review {check} / merged {merged} / '
-                  'errors {errors}', **{k: state[k] for k in ('updated', 'skipped', 'check', 'merged', 'errors')})
-        elapsed, done = now - self.run_started[0], state['done'] - self.run_started[1]
-        if done >= 5 and elapsed > 5:
-            left = int((state['total'] - state['done']) * elapsed / done)
-            text += ' · ' + tr('{speed} files per minute, about {hours}:{minutes} left',
-                               speed=round(done * 60 / elapsed), hours=left // 3600,
-                               minutes=f'{left % 3600 // 60:02d}')
-        self.counts_var.set(text)
+        self.clock.update(state['work_left'])
+        self.counts_var.set(
+            tr('Processed {updated} / already standard {skipped} / need review {check} / merged {merged} / '
+               'errors {errors}', **{k: state[k] for k in ('updated', 'skipped', 'check', 'merged', 'errors')}))
         self.stage_var.set(tr('File {number} of {total}: {name}', number=min(state['done'] + 1, state['total']),
                               total=state['total'], name=os.path.basename(state['file'])))
+        self._show_time()
+
+    def _show_time(self):
+        if self.database_busy:
+            self.run_hint_var.set(tr('Passed: {passed}. The files are done, only the database is left.',
+                                     passed=format_duration(self.clock.elapsed())))
+        else:
+            self.run_hint_var.set(format_clock(self.clock))
 
     def _toggle_details(self):
         if self.running:
@@ -1035,12 +1056,14 @@ class PipelineApp:
                     self._report(kind, self._show_stage, item[1], item[2])
                 elif kind == 'conflict':
                     ctx2, holder, ev = item[1], item[2], item[3]
+                    asked = time.monotonic()
                     try:
                         holder['decision'] = show_conflict_dialog(self.root, ctx2)
                     except Exception:
                         holder['decision'] = {'action': 'keep_both'}
                         self._append_log(traceback.format_exc())
                     finally:
+                        self.clock.pause(time.monotonic() - asked)
                         ev.set()
                 elif kind == 'done':
                     self._on_done(item[1])
@@ -1053,6 +1076,8 @@ class PipelineApp:
         if self.closed:
             return
         self._tick += 1
+        if self._tick % 10 == 0 and self.running:
+            self._show_time()
         if self._tick % 30 == 0 and self.current_step == 3 and not self.running:
             self._refresh_mixxx_status()
         self.root.after(100, self._poll)
