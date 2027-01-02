@@ -7,6 +7,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 ### Changed
 
 - MP3 Quality is now called **MP3 Quality Checker**. The file names and the `mp3quality` command are the same.
+- On its web page the search query is only the artist and the title, separated by a space. The fields for extra words and for one site are removed.
 
 ## [1.4.0] - 2027-01-02
 

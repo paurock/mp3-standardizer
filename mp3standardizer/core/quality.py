@@ -222,8 +222,7 @@ def web_page(result):
                       found=len(result['tracks']), date=time.strftime('%d.%m.%Y')),
         'HOW': tr('Click a track: the search opens in a new tab.'),
         'WHERE': tr('Where to search'), 'ENGINES': tr('Search engines'), 'SHOPS': tr('Music stores'),
-        'WORDS': tr('Add to the query'), 'WORDS_VALUE': tr('download mp3 320'),
-        'SITE': tr('Only on this site'), 'BELOW': tr('Quality below'), 'FILTER': tr('Find in the list'),
+        'BELOW': tr('Quality below'), 'FILTER': tr('Find in the list'),
         'HIDE': tr('Hide replaced'), 'QUALITY': tr('kbit/s'), 'TRACK': tr('Track'), 'LENGTH': tr('Length'),
         'FILE': tr('File'),
     }
@@ -276,8 +275,6 @@ a:visited{color:#6a3d8f}
 <header><h1>{{TITLE}}</h1><p>{{SUMMARY}}</p><p>{{HOW}}</p></header>
 <form id="form">
 <label><span>{{WHERE}}</span><select id="where"><optgroup label="{{ENGINES}}" id="engines"></optgroup><optgroup label="{{SHOPS}}" id="shops"></optgroup></select></label>
-<label><span>{{WORDS}}</span><input id="words" value="{{WORDS_VALUE}}"></label>
-<label><span>{{SITE}}</span><input id="site" placeholder="example.com" autocapitalize="off" spellcheck="false"></label>
 <label><span>{{BELOW}}</span><select id="below"></select></label>
 <label><span>{{FILTER}}</span><input id="filter" type="search"></label>
 <label class="check"><input type="checkbox" id="hide">{{HIDE}}</label>
@@ -312,7 +309,7 @@ for (const limit of [320, 256, 192, 128].filter(n => n <= DATA.limit)) $('below'
 if (!$('below').options.length) $('below').append(new Option(DATA.limit, DATA.limit));
 const done = new Set(store.get('done', []));
 const saved = store.get('form', {where: document.documentElement.lang === 'ru' ? 'yandex' : 'google'});
-for (const id of ['where', 'words', 'site']) if (saved[id] != null) $(id).value = saved[id];
+if (saved.where) $('where').value = saved.where;
 if (!$('where').value) $('where').value = 'google';
 $('replaced').textContent = DATA.text.replaced;
 
@@ -334,15 +331,11 @@ const rows = DATA.rows.map(r => {
 });
 
 function links() {
-  const where = $('where').value, shop = SHOPS[where];
-  $('words').disabled = $('site').disabled = !!shop;
-  const site = $('site').value.trim().replace(/^[a-z]+:\\/\\//i, '').replace(/[\\/\\s].*$/, '');
-  for (const {r, a} of rows) {
-    const name = [r.a, r.t].filter(Boolean).join(' ');
-    const query = shop ? name : [name, $('words').value.trim(), site && 'site:' + site].filter(Boolean).join(' ');
-    a.href = (shop || ENGINES[where])[1] + encodeURIComponent(query);
-  }
-  store.set('form', {where, words: $('words').value, site: $('site').value});
+  const where = $('where').value, url = (SHOPS[where] || ENGINES[where])[1];
+  // only the artist and the title, without dashes between words
+  for (const {r, a} of rows)
+    a.href = url + encodeURIComponent((r.a + ' ' + r.t).replace(/(^|\\s)[-\u2013\u2014]+(?=\\s|$)/g, ' ').replace(/\\s+/g, ' ').trim());
+  store.set('form', {where});
 }
 function show() {
   const text = $('filter').value.trim().toLowerCase(), limit = +$('below').value;
