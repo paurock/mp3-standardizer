@@ -1,7 +1,9 @@
 name: release
 
 on:
+  # A new version in main is released at once; the tags are created by this workflow.
   push:
+    branches: [main]
     tags:
       - "v*"
   # Changes of the packaging are built and tested without publishing
@@ -19,7 +21,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Publish only if the version has no tag yet, or if its tag was pushed by hand
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compare the version with the tags
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          version=$(python3 -c "from mp3standardizer import __version__; print(__version__)")
+          grep -q "^version = \"$version\"$" pyproject.toml || { echo "pyproject.toml has another version than $version"; exit 1; }
+          grep -qF "## [$version]" CHANGELOG.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
+          tags=$(git ls-remote --tags origin "refs/tags/v$version")
+          publish=false
+          if [ "$EVENT" = push ]; then
+            case "$REF" in
+              refs/tags/*)
+                [ "$REF" = "refs/tags/v$version" ] || { echo "$REF does not match version $version"; exit 1; }
+                publish=true ;;
+              *)
+                [ -n "$tags" ] || publish=true ;;
+            esac
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "v$version, publish: $publish" >> "$GITHUB_STEP_SUMMARY"
+
   build-windows:
+    needs: version
+    if: github.event_name == 'pull_request' || needs.version.outputs.publish == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -35,15 +73,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e . pyinstaller
-
-      - name: Verify tag matches package version
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: pwsh
-        run: |
-          $version = python -c "from mp3standardizer import __version__; print(__version__)"
-          if ("${{ github.ref_name }}" -ne "v$version") {
-            throw "Tag ${{ github.ref_name }} does not match package version v$version"
-          }
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
@@ -166,11 +195,11 @@ jobs:
             dist/doctor/*
             dist/NOTES.md
 
-  # One tag publishes three separate releases from the same commit, so a fix in the
+  # One version publishes three separate releases from the same commit, so a fix in the
   # shared core always reaches every program.
   publish-release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: build-windows
+    needs: [version, build-windows]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Download executables
@@ -188,31 +217,34 @@ jobs:
       - name: Publish MP3 Renamer (standalone)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: renamer-${{ github.ref_name }}
+          tag_name: renamer-${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: MP3 Renamer ${{ github.ref_name }} (standalone, without Mixxx)
+          name: MP3 Renamer ${{ needs.version.outputs.tag }} (standalone, without Mixxx)
           body: |
             Standardizes MP3 names and tags on disk. Does not use or change the Mixxx database.
-            For the version with the Mixxx database update see MP3 Standardizer ${{ github.ref_name }}.
+            For the version with the Mixxx database update see MP3 Standardizer ${{ needs.version.outputs.tag }}.
           make_latest: false
           files: dist/renamer/*
 
       - name: Publish MP3 Doctor
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: doctor-${{ github.ref_name }}
+          tag_name: doctor-${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: MP3 Doctor ${{ github.ref_name }} (checks and heals the Mixxx database)
+          name: MP3 Doctor ${{ needs.version.outputs.tag }} (checks and heals the Mixxx database)
           body: |
             Checks that the Mixxx database matches the files on the disk and repairs it: moved and renamed files, traces of interrupted runs, duplicates after a Mixxx rescan. Cues, playlists, rating and history are kept.
-            To rename files see MP3 Renamer; MP3 Standardizer ${{ github.ref_name }} does both.
+            To rename files see MP3 Renamer; MP3 Standardizer ${{ needs.version.outputs.tag }} does both.
           make_latest: false
           files: dist/doctor/*
 
+      # The last one: without its tag the next run publishes everything again
       - name: Publish MP3 Standardizer
         uses: softprops/action-gh-release@v2
         with:
-          name: MP3 Standardizer ${{ github.ref_name }}
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: MP3 Standardizer ${{ needs.version.outputs.tag }}
           body_path: dist/NOTES.md
           generate_release_notes: true
           make_latest: true
