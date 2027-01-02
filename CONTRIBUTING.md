@@ -60,7 +60,7 @@ In the code, wrap interface text in `tr('Found: {count}', count=n)` with a liter
 
 ## Website
 
-The site is `docs/index.html`, without a build step; GitHub Pages serves the `docs` folder of `main`. The beginner's guide is only in `docs/guide.en.md` and `docs/guide.ru.md`: GitHub shows these files and the site reads the same ones, so edit them there and do not copy the text. The download links ask GitHub for the newest release by themselves.
+The site is `docs/index.html`, without a build step; GitHub Pages serves the `docs` folder of `main`. The beginner's guide is only in `docs/guide.en.md` and `docs/guide.ru.md`: GitHub shows these files and the site reads the same ones, so edit them there and do not copy the text. The download links ask GitHub for the newest release by themselves. If GitHub does not answer, the links written in the page are used: after a release, put the new version into them.
 
 ## Releasing
 

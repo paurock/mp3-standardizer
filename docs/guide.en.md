@@ -31,7 +31,7 @@ MP3 Renamer is even simpler: choose a folder and click **Standardize**. To see t
 
 - **You need to stop.** Click **Stop after the current file**. Next time the program offers to continue from the same place.
 - **The power went out, or the program crashed or froze.** Your music and the database are fine. Close a frozen program in the Task Manager (Ctrl + Shift + Esc). Start it again and click **Continue**. Open Mixxx only after that.
-- **You want to find tracks of low quality.** Start **MP3 Quality**, click **Find**, then **Save as a web page…**. On the page choose where to search and click the tracks.
+- **You want to find tracks of low quality.** Start **MP3 Quality Checker**, click **Find**, then **Save as a web page…**. On the page choose where to search and click the tracks.
 - **Mixxx does not see the tracks.** Close Mixxx, start **Mixxx DB Doctor**, wait for the check to end and click **Heal**.
 - **You want the old database back.** Close Mixxx and put your copy of `mixxxdb.sqlite` back into the same folder. The names of the music files will not change back.
 - **Nothing helped.** [Write to us](https://paurock.github.io/mp3-standardizer/?lang=en#feedback).
