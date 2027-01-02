@@ -200,7 +200,7 @@ class PipelineApp:
             opts, text=tr('Look up album / year / genre / cover in Deezer and iTunes'),
             variable=self.online_var).grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Checkbutton(
-            opts, text=tr('Write Russian names that are in Latin letters in Cyrillic (Gruppa Krovi → Группа Крови)'),
+            opts, text=tr('Fix transliteration: write Russian names in Cyrillic, not in Latin letters'),
             variable=self.translit_var, command=self._save_preferences
         ).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Checkbutton(
@@ -884,6 +884,7 @@ class PipelineApp:
             self.final_title_lbl.configure(style='FinalWarn.FinalTitle.TLabel')
             self.final_title_var.set(tr('The Mixxx database is being updated'))
             self.final_msg_var.set(database_busy_text())
+            self.stage_var.set('')  # the title says it already
             self.stop_btn.configure(state='disabled')
             self._show_time()
             self.prog.configure(mode='indeterminate')
@@ -902,8 +903,7 @@ class PipelineApp:
 
     def _show_time(self):
         if self.database_busy:
-            self.run_hint_var.set(tr('Passed: {passed}. The files are done, only the database is left.',
-                                     passed=format_duration(self.clock.elapsed())))
+            self.run_hint_var.set(tr('Passed: {passed}', passed=format_duration(self.clock.elapsed())))
         else:
             self.run_hint_var.set(format_clock(self.clock))
 

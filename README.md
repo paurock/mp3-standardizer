@@ -17,7 +17,7 @@ Each program is installed and updated on its own; none needs the others. All hav
 
 MP3 Doctor works with the log of MP3 Standardizer and also reads the log of MP3 Renamer, so **MP3 Renamer and then MP3 Doctor** gives the same result as MP3 Standardizer.
 
-Current version: **1.2.0**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
+Current version: **1.3.0**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
 
 ---
 

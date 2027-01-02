@@ -104,7 +104,7 @@ def _run_window(state, library_factory):
     ttk.Checkbutton(opts, text=tr('Number files: 10. …, 20. …, 30. … (by the time they were added)'), variable=number_var).grid(row=0, column=1, sticky='w')
     ttk.Checkbutton(opts, text=tr('Look up album / year / genre / cover in Deezer and iTunes'), variable=online_var).grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
     translit_var = tk.BooleanVar(value=bool(settings.get('fix_translit', False)))
-    ttk.Checkbutton(opts, text=tr('Write Russian names that are in Latin letters in Cyrillic (Gruppa Krovi → Группа Крови)'),
+    ttk.Checkbutton(opts, text=tr('Fix transliteration: write Russian names in Cyrillic, not in Latin letters'),
                     variable=translit_var).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
     ttk.Checkbutton(opts, text=tr('Preview only (change nothing)'), variable=preview_var).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
