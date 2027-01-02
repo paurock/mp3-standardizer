@@ -21,7 +21,7 @@ Each program is installed and updated on its own; none needs the others. All hav
 
 Mixxx DB Doctor works with the log of MP3 Standardizer and also reads the log of MP3 Renamer, so **MP3 Renamer and then Mixxx DB Doctor** gives the same result as MP3 Standardizer.
 
-Current version: **1.4.1**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
+Current version: **1.4.2**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
 
 ---
 
