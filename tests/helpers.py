@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Sample files for tests: MP3 files and a minimal Mixxx database."""
+import gc
 import hashlib
 import os
 import sys
@@ -44,3 +45,14 @@ def make_library(path, root, tracks):
                         (number,))
     con.commit()
     con.close()
+
+
+def free_windows_in_this_thread(test):
+    """Tk objects must be freed in the thread that made them, and the tests have worker threads.
+
+    So nothing is collected during the test, and everything right after it.
+    """
+    gc.collect()
+    gc.disable()
+    test.addCleanup(gc.enable)
+    test.addCleanup(gc.collect)

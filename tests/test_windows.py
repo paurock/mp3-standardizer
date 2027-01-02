@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """Smoke tests of the windows. Skipped without Tkinter or a display."""
-import gc
 import os
 import shutil
 import sqlite3
@@ -34,7 +33,7 @@ VISIBLE = ('normal', 'zoomed') if sys.platform == 'darwin' else ('normal',)
 
 class WindowTests(unittest.TestCase):
     def setUp(self):
-        self.addCleanup(gc.collect)  # free Tk objects in this thread, not in a worker of another test
+        free_windows_in_this_thread(self)
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.addCleanup(i18n.set_language, 'en')
