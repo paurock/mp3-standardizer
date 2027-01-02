@@ -1,4 +1,4 @@
-# MP3 Standardizer, MP3 Renamer, Mixxx DB Doctor and MP3 Quality
+# MP3 Standardizer, MP3 Renamer, Mixxx DB Doctor and MP3 Quality Checker
 
 Tools that bring a music library to one standard (file names `Artist - Title.mp3`, clean ID3 tags, covers) and keep the Mixxx database in step with the files. Four programs are built from one core. Three of them work on the files and the database:
 
@@ -13,7 +13,7 @@ Tools that bring a music library to one standard (file names `Artist - Title.mp3
 | Release tag | `renamer-vX.Y.Z` | `doctor-vX.Y.Z` | `vX.Y.Z` |
 | Data folder (Windows) | `%LOCALAPPDATA%\MP3Renamer` | `%LOCALAPPDATA%\MP3Standardizer` | `%LOCALAPPDATA%\MP3Standardizer` |
 
-The fourth, **MP3 Quality**, lists tracks with a low bitrate and makes a web page with search links: `mp3quality_gui_X.Y.Z.exe`, `mp3quality_cli_X.Y.Z.exe`, the command `mp3quality`, the release tag `quality-vX.Y.Z`, the data folder `%LOCALAPPDATA%\MP3Quality`.
+The fourth, **MP3 Quality Checker**, lists tracks with a low bitrate and makes a web page with search links: `mp3quality_gui_X.Y.Z.exe`, `mp3quality_cli_X.Y.Z.exe`, the command `mp3quality`, the release tag `quality-vX.Y.Z`, the data folder `%LOCALAPPDATA%\MP3Quality`.
 
 Releases also have the same files without a number in the name. They are for the automatic update.
 
@@ -69,7 +69,7 @@ What it repairs is described in [Healing](#healing).
 
 ---
 
-## MP3 Quality
+## MP3 Quality Checker
 
 1. Choose the whole Mixxx library or a folder, and the bitrate: 320 kbit/s by default.
 2. Click **Find**. The list shows every track below it, the worst first. `~245 VBR` is the average of a variable bitrate.

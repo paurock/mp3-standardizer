@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Window of MP3 Quality: the list of tracks with a low bitrate."""
+"""Window of MP3 Quality Checker: the list of tracks with a low bitrate."""
 import gc
 import os
 import queue

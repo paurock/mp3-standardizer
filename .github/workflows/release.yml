@@ -168,7 +168,7 @@ jobs:
           & .\dist\doctor\mp3doctor_updater.exe --version
           if ($LASTEXITCODE -ne 0) { throw "Doctor updater --version failed" }
 
-      - name: Smoke test MP3 Quality
+      - name: Smoke test MP3 Quality Checker
         shell: pwsh
         run: |
           $env:MP3STANDARDIZER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'quality'
@@ -254,12 +254,12 @@ jobs:
           make_latest: false
           files: dist/doctor/*
 
-      - name: Publish MP3 Quality
+      - name: Publish MP3 Quality Checker
         uses: softprops/action-gh-release@v2
         with:
           tag_name: quality-${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: MP3 Quality ${{ needs.version.outputs.tag }} (finds tracks with a low bitrate)
+          name: MP3 Quality Checker ${{ needs.version.outputs.tag }} (finds tracks with a low bitrate)
           body: |
             Finds tracks with a low bitrate in the Mixxx library or in a folder and saves a web page where every track is a search link. Changes neither the files nor the database.
           make_latest: false

@@ -2,6 +2,12 @@
 
 All notable changes. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- MP3 Quality is now called **MP3 Quality Checker**. The file names and the `mp3quality` command are the same.
+
 ## [1.4.0] - 2027-01-02
 
 ### Added

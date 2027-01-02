@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""MP3 Quality: measuring the bitrate, the list and the web page."""
+"""MP3 Quality Checker: measuring the bitrate, the list and the web page."""
 import json
 import os
 import re

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Command line of MP3 Quality: mp3quality.
+"""Command line of MP3 Quality Checker: mp3quality.
 
 Commands:
   scan          list the tracks with a low bitrate; --html saves a page with search links
@@ -59,7 +59,7 @@ def cmd_gui(_args):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog='mp3quality',
-        description=tr('MP3 Quality: finds tracks with a low bitrate and makes a web page with a search link for '
+        description=tr('MP3 Quality Checker: finds tracks with a low bitrate and makes a web page with a search link for '
                        'each of them. Changes nothing.'))
     add_global_options(parser)
     commands = parser.add_subparsers(dest='command', metavar=tr('COMMAND'))
