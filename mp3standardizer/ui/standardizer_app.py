@@ -15,6 +15,7 @@ def run_gui(initial_folder=''):
     import queue
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox
+    from .. import __version__
 
     settings = load_settings()
     if not initial_folder:
@@ -28,7 +29,7 @@ def run_gui(initial_folder=''):
 
     root = tk.Tk()
     theme.apply_theme(root)
-    root.title('Стандартизировать имена — стандарт библиотеки')
+    root.title(f'Стандартизировать имена — стандарт библиотеки · v{__version__}')
     root.geometry('900x680')
     root.minsize(760, 520)
     root.columnconfigure(0, weight=1)
