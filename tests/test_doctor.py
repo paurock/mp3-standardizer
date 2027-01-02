@@ -167,6 +167,15 @@ class AuditTests(test_heal.LibraryCase):
             os.rename(os.path.join(self.music, name), os.path.join(self.music, 'Song One ' + name))
         self.assertEqual(self.counts()['missing'], 1)
 
+    def test_two_files_that_differ_only_in_letter_case(self):
+        make_mp3(os.path.join(self.music, 'ONE.mp3'), 'Other', 'Other', 55)
+        if len(os.listdir(self.music)) == 3:
+            self.skipTest('this disk ignores the letter case')
+        self.sql('UPDATE track_locations SET fs_deleted=1 WHERE id=1')
+        self.heal()
+        self.assertEqual(self.paths()[1], '90s/one.mp3')
+        self.assertEqual(self.sql('SELECT fs_deleted FROM track_locations WHERE id=1'), [(0,)])
+
     def test_letter_case_of_a_track_marked_as_missing(self):
         self.sql('UPDATE track_locations SET fs_deleted=1 WHERE id=1')
         os.rename(os.path.join(self.music, 'one.mp3'), os.path.join(self.music, 'tmp'))
