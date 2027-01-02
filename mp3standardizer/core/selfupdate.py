@@ -297,8 +297,8 @@ def target_asset_name(executable=None):
     updater — mp3std_updater.exe. Запуск из исходников Python ('' возвращает
     пустое имя: заменять нечего).
     """
-    exe = executable or sys.executable
-    base = os.path.basename(str(exe)).lower()
+    exe = str(executable or sys.executable).replace('\\', '/')
+    base = exe.rsplit('/', 1)[-1].lower()
     if base.startswith('mp3std_gui'):
         return GUI_ASSET
     if base.startswith('mp3std_cli'):
