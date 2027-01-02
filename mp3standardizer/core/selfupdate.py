@@ -797,32 +797,36 @@ def _update_state_path():
 
 
 def record_check(now=None, state_path=None):
-    """Сохранить время последней автоматической проверки."""
-    path = state_path or _update_state_path()
-    state = {}
+    """Сохранить время последней автоматической проверки без влияния на запуск."""
+    temp_path = ''
     try:
-        with open(path, 'r', encoding='utf-8') as f:
-            loaded = json.load(f)
-        if isinstance(loaded, dict):
-            state = loaded
-    except (OSError, ValueError, TypeError):
-        pass
-    state['last_check'] = float(time.time() if now is None else now)
-    folder = os.path.dirname(os.path.abspath(path))
-    os.makedirs(folder, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(prefix='.update_state_', suffix='.tmp', dir=folder)
-    try:
+        path = state_path or _update_state_path()
+        state = {}
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                state = loaded
+        except (OSError, ValueError, TypeError):
+            pass
+        state['last_check'] = float(time.time() if now is None else now)
+        folder = os.path.dirname(os.path.abspath(path))
+        os.makedirs(folder, exist_ok=True)
+        fd, temp_path = tempfile.mkstemp(prefix='.update_state_', suffix='.tmp', dir=folder)
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump(state, f, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
         os.replace(temp_path, path)
+        return True
+    except Exception:
+        return False
     finally:
-        try:
-            if os.path.exists(temp_path):
+        if temp_path and os.path.exists(temp_path):
+            try:
                 os.remove(temp_path)
-        except OSError:
-            pass
+            except OSError:
+                pass
 
 
 def should_check(settings=None, disabled=False, now=None, state_path=None):
