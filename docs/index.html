@@ -94,6 +94,9 @@ h2{font-weight:500;font-size:clamp(1.5rem,3vw,2.125rem);line-height:1.25}
 .part li+li{margin-top:10px}
 .part li::marker{color:var(--berry);font-weight:650}
 .part code{font:.9375em ui-monospace,Consolas,Menlo,monospace;background:#e0e5f5;border-radius:4px;padding:1px 5px}
+.agents{background:#f2f4fb;padding:clamp(56px,8vw,88px) 0}
+.agents p{max-width:70ch;margin-top:16px}
+.agents .command code{white-space:pre-wrap;overflow-wrap:anywhere}
 .know{padding:clamp(56px,8vw,88px) 0}
 .know dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 64px;margin-top:32px}
 .know dt{font-weight:650;margin-bottom:4px}
@@ -210,6 +213,16 @@ footer{margin-top:64px;padding-top:24px;border-top:1px solid #2c3c7c;color:var(-
     </dl>
   </div>
 </section>
+
+<section class="agents" id="ai">
+  <div class="in">
+    <h2 data-t="ai">Use it with an AI assistant</h2>
+    <p data-t="ai1">An AI that can run commands on your computer, such as Claude Code, Codex or Cursor, can work with these programs for you. They are controlled from the terminal and answer in JSON.</p>
+    <p data-t="ai2">Copy this request, put in your folder and send it to your assistant:</p>
+    <div class="command"><code id="prompt"></code><button type="button" data-copy="prompt" data-t="copy">Copy</button></div>
+    <p><a href="https://github.com/paurock/mp3-standardizer/blob/main/AGENTS.md" data-t="ai3">All commands and instructions for AI assistants on GitHub</a></p>
+  </div>
+</section>
 </main>
 
 <section class="talk" id="feedback">
@@ -257,6 +270,11 @@ const RU = {
  k4:'Загружается ли куда-то моя музыка?', k4d:'Нет. Чтобы найти альбом и обложку, в музыкальные каталоги отправляются исполнитель и название; это можно отключить.',
  k5:'А если два файла получат одно имя?', k5d:'Программа спросит, какой оставить. При слиянии второй файл удаляется навсегда.',
  k6:'Какие есть языки?', k6d:'Русский и английский, переключаются в окне. Другие языки добавляются одним файлом.',
+ ai:'Работа через нейросеть',
+ ai1:'Нейросеть, которая умеет выполнять команды на вашем компьютере (Claude Code, Codex, Cursor и другие), может работать с этими программами за вас. Они управляются из терминала и отвечают в формате JSON.',
+ ai2:'Скопируйте этот запрос, впишите свою папку и отправьте нейросети:',
+ ai3:'Все команды и инструкция для нейросетей на GitHub',
+ prompt:'Прочитай https://github.com/paurock/mp3-standardizer/blob/main/AGENTS.md и установи программы. Приведи в порядок имена и теги MP3 в папке D:\\Music: сначала покажи, что изменится, и ничего не меняй без моего согласия. Mixxx закрыт.',
  talk:'Нашли ошибку или есть идея?', talk_p:'Напишите, что вы делали и что произошло. Версия указана в заголовке окна.',
  msg:'Сообщение', mail:'Почта, если нужен ответ',
  license:'Открытый код, лицензия MIT', source:'Исходный код', mixxx:'Независимый проект, не связан с Mixxx',
@@ -265,7 +283,8 @@ const RU = {
  via:'Сообщение придёт автору на почту через сервис Web3Forms.',
  sending:'Отправляем…', sent:'Сообщение отправлено.', failed:'Не удалось отправить. Проверьте интернет и попробуйте ещё раз: текст сохранён.'};
 const about = document.querySelector('meta[name=description]');
-const EN = {title:document.title, about:about.content, copied:'Copied', version:'Version', mb:'MB', send:'Send', github:'Continue on GitHub',
+const EN = {prompt:'Read https://github.com/paurock/mp3-standardizer/blob/main/AGENTS.md and install the programs. Tidy up the names and tags of the MP3 files in D:\\Music: first show what will change, and change nothing without my consent. Mixxx is closed.',
+ title:document.title, about:about.content, copied:'Copied', version:'Version', mb:'MB', send:'Send', github:'Continue on GitHub',
  github_hint:'GitHub opens with your text. You need an account there, and the message is public.',
  via:'The message goes to the author by email through the Web3Forms service.',
  sending:'Sending…', sent:'The message is sent.', failed:'The message was not sent. Check the connection and try again: the text is still here.'};
@@ -283,6 +302,7 @@ function draw(){
     p.querySelector('small').textContent = f.v ? T.version+' '+f.v+', '+Math.round(f.size/1048576)+' '+T.mb : '';
   });
   $('#pip').textContent = 'python3 -m pip install "git+https://github.com/'+REPO+(files.std.v ? '@v'+files.std.v : '')+'"';
+  $('#prompt').textContent = T.prompt;
   $('#send').textContent = FORM_KEY ? T.send : T.github;
   $('#mail').hidden = !FORM_KEY;
   $('#status').textContent = status ? T[status] : FORM_KEY ? T.via : T.github_hint;
