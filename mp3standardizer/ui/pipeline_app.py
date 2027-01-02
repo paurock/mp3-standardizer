@@ -458,9 +458,13 @@ class PipelineApp:
             widget.pack_forget()
         if sessions:
             self.banner.configure(text=tr('Unfinished run'))
-            self.banner_var.set(tr(
-                '{run}\nClick “Continue”: the program goes on from the same file, nothing has to be selected '
-                'again.', run=sessions[0].describe()))
+            if sessions[0].stage == 'db':
+                text = tr('{run}\nThe files are ready, but the Mixxx database has not been updated. It is not damaged. '
+                          'Click “Continue” to finish, and do not open Mixxx before that.', run=sessions[0].describe())
+            else:
+                text = tr('{run}\nClick “Continue”: the program goes on from the same file, nothing has to be selected '
+                          'again.', run=sessions[0].describe())
+            self.banner_var.set(text)
             self.banner_continue.pack(side='left', padx=(0, 8))
             self.banner_forget.pack(side='left')
         elif problem == 'steps':

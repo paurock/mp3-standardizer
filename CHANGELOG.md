@@ -14,7 +14,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 
 - The first step shows a message only if something has to be done first: an unfinished run or a file step that was interrupted. If the Mixxx database only lags behind the files, nothing is shown, because the next run updates it.
 - The program always asks if two files with the same name differ in length by more than 3 seconds: these are probably different versions of a track. It also asks if both options are on and the file with more cues has the lower bitrate.
-- During the database update the window says not to close it and cannot be closed. Before, it still said that it could.
+- During the database update the window says not to close it and cannot be closed. Before, it still said that it could. It also says what to do after a power cut, a crash or a hang, and the next launch says that only the database is left.
 - The language selector is labeled in English too, so it can be found in any language.
 
 ### Fixed

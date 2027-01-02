@@ -134,6 +134,12 @@ class WindowTests(unittest.TestCase):
             self.assertIn('Do not close', app.final_msg_var.get())
             release.set()
             self.wait(root, app)
+        app._restart()
+        self.assertIn('The files are ready', app.banner_var.get())  # what the next launch shows too
+        self.assertIn('power goes out', warning.call_args[0][1])
+        app.banner_continue.invoke()
+        self.wait(root, app)
+        self.assertEqual(unfinished_sessions(), [])
         app._on_close()
         self.assertTrue(app.closed)
 

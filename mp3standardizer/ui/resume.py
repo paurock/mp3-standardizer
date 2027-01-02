@@ -40,7 +40,10 @@ def ask_to_stop(root):
 
 def database_busy_text():
     return tr('Do not close this window and do not open Mixxx: the database is being updated. It can take '
-              'several minutes.\nIf the update is interrupted, the database stays as it was and has to be updated again.')
+              'several minutes.\n\nIf the power goes out or the program crashes, nothing is lost: the database '
+              'stays as it was. Start the program again, click “Continue”, and open Mixxx only after that. '
+              'If the window has not responded for more than 10 minutes, end the program in the Task Manager '
+              'and do the same.')
 
 
 def warn_database_busy(root):
