@@ -1,5 +1,7 @@
 # Changelog
 
+Все заметные изменения проекта. Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — по [Semantic Versioning](https://semver.org/lang/ru/).
+
 ## [1.1.4] — 2027-01-02
 
 ### Добавлено
@@ -19,7 +21,6 @@
 
 - Добавлены тесты выбора стороны конфликта по наличию меток и тесты генерации version resource / `updater --version`.
 - Релизный workflow проверяет совпадение версии всех трёх EXE с версией пакета.
-Все заметные изменения проекта. Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — по [Semantic Versioning](https://semver.org/lang/ru/).
 
 ## [1.1.3] — 2027-01-02
 
