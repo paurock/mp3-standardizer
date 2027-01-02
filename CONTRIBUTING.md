@@ -59,7 +59,7 @@ In the code, wrap interface text in `tr('Found: {count}', count=n)` with a liter
 
 ## Releasing
 
-Update the version in `pyproject.toml` and `mp3standardizer/__init__.py` and the changelog, then push the tag `vX.Y.Z`. The workflow builds the three programs and publishes three releases: `vX.Y.Z` (MP3 Standardizer), `renamer-vX.Y.Z` (MP3 Renamer) and `doctor-vX.Y.Z` (MP3 Doctor). The release text is the section of the version in `CHANGELOG.md`. Pull requests that change `packaging/`, the version or the release workflow build and test the EXE files without publishing. Locally: `python packaging/build.py`.
+Update the version in `pyproject.toml` and `mp3standardizer/__init__.py` and the changelog. **Merging a new version into `main` releases it**: if the version has no tag yet, the workflow builds and tests the three programs, creates the tags and publishes three releases: `vX.Y.Z` (MP3 Standardizer), `renamer-vX.Y.Z` (MP3 Renamer) and `doctor-vX.Y.Z` (MP3 Doctor). Other merges publish nothing. The release text is the section of the version in `CHANGELOG.md`. Pull requests that change `packaging/`, the version or the release workflow build and test the EXE files without publishing. Locally: `python packaging/build.py`.
 
 ## Code style
 
