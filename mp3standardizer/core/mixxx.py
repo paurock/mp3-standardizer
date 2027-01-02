@@ -13,6 +13,7 @@ Both are re-exported here for convenience.
 import hashlib
 import os
 import sqlite3
+import time
 import urllib.parse
 
 from .. import __version__  # noqa: F401  (compatibility: mx.__version__)
@@ -30,6 +31,7 @@ from .fsutil import (  # noqa: F401  (re-export)
     to_db_path,
     unique_dest_path,
 )
+from .session import RunInterrupted
 from .paths import (  # noqa: F401  (re-export)
     default_db_backup_dir,
     default_mixxx_db,
@@ -228,10 +230,20 @@ class MixxxLibrary(MixxxDB):
     """The Mixxx library as seen by the standardizer (see core.library)."""
 
     name = 'Mixxx'
+    _next_check = 0.0
 
     def check_ready(self):
         if is_mixxx_running() is not False:
             raise SystemExit(tr('Mixxx is running. Close Mixxx and repeat the standardization.'))
+
+    def check_still_ready(self):
+        """Notice Mixxx started in the middle of a run (checked at most twice a minute)."""
+        if time.monotonic() < self._next_check:
+            return
+        self._next_check = time.monotonic() + 30
+        if is_mixxx_running() is True:
+            raise RunInterrupted(tr('Mixxx was started during the run, so the run was stopped. Close Mixxx and '
+                                    'continue the run; then use “Check and heal” to repair the library.'))
 
 
 def delete_track_rows(con_rw, loc_id):

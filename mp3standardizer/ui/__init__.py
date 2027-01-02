@@ -12,6 +12,10 @@ Contents:
   * file_picker     - files or a folder with one button (Windows GetOpenFileNameW + Tk fallback);
   * language        - interface language selector;
   * resume          - "continue the interrupted run?" question;
+  * single_instance - start of a window or activation of the one already open;
+  * window_state    - restoring a minimized window with its dialogs;
+  * dialogs         - message boxes that show a minimized window first;
+  * heal_dialog     - check and repair of an interrupted process;
   * update_dialog   - self-update dialog;
   * conflict_dialog - name conflict dialog;
   * standardizer_app, updater_app, pipeline_app - windows of the three tools.

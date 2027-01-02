@@ -4,6 +4,7 @@
 Both programs use this window: the full one passes library_factory=MixxxLibrary,
 the standalone renamer runs it without a library.
 """
+import gc
 import os
 import queue
 import threading
@@ -16,7 +17,8 @@ from ..core.session import RunInterrupted
 from ..core.settings import load_settings, save_settings
 from ..core.standardize import process_folder
 from ..i18n import tr
-from . import theme
+from . import dialogs as messagebox
+from . import single_instance, theme
 from .conflict_dialog import show_conflict_dialog
 from .language import LanguageSelector
 from .resume import ask_to_resume, ask_to_stop
@@ -25,15 +27,23 @@ from .update_dialog import maybe_show_update
 
 def run_gui(initial_folder='', library_factory=NullLibrary, check_updates=False):
     """Show the window; it is opened again after the language is changed."""
-    state = {'folder': initial_folder, 'check_updates': check_updates, 'offer_resume': True}
-    while _run_window(state, library_factory):
-        state.update(check_updates=False, offer_resume=False)
+    instance = single_instance.start([initial_folder])
+    if instance is None:
+        return
+    state = {'folder': initial_folder, 'check_updates': check_updates, 'offer_resume': True,
+             'instance': instance}
+    try:
+        while _run_window(state, library_factory):
+            gc.collect()  # Tk objects of a closed window must not be freed later by a worker thread
+            state.update(check_updates=False, offer_resume=False)
+    finally:
+        instance.close()
 
 
 def _run_window(state, library_factory):
     """One life of the window. Returns True if it must be opened again."""
     import tkinter as tk
-    from tkinter import ttk, filedialog, messagebox
+    from tkinter import ttk, filedialog
 
     initial_folder = state['folder']
     has_library = bool(library_factory.name)
@@ -94,12 +104,12 @@ def _run_window(state, library_factory):
     ttk.Checkbutton(opts, text=tr('Look up album / year / genre / cover in Deezer and iTunes'), variable=online_var).grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
     ttk.Checkbutton(opts, text=tr('Preview only (change nothing)'), variable=preview_var).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
-    backup_var = tk.BooleanVar(value=bool(settings.get('backup_originals', False)))
-    ttk.Checkbutton(opts, text=tr('Copy the originals to the backup folder before changing them'),
-                    variable=backup_var).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
+    skip_var = tk.BooleanVar(value=True)
+    ttk.Checkbutton(opts, text=tr('Skip files that an earlier run has already processed'),
+                    variable=skip_var).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
     prefer_cued_var = tk.BooleanVar(value=bool(settings.get('prefer_cued_conflict', False)))
     if has_library:
-        ttk.Checkbutton(opts, text=tr('On a conflict, automatically keep the file that has Mixxx cues'),
+        ttk.Checkbutton(opts, text=tr('On a conflict, automatically keep the file that has Mixxx cues (the other one is deleted for good)'),
                         variable=prefer_cued_var).grid(row=4, column=0, columnspan=2, sticky='w', pady=(6, 0))
 
     btns = ttk.Frame(root, padding=(10, 8))
@@ -163,8 +173,10 @@ def _run_window(state, library_factory):
                               'Need review: {check}\nMerged: {merged}\nErrors: {errors}',
                               updated=s['updated'], skipped=s['skipped'], check=s['check'],
                               merged=s.get('merged', 0), errors=s['errors']))
-                    if s.get('backup'):
-                        msg += '\n\n' + tr('Report and log: {backup_root}', backup_root=s['backup'])
+                    if s.get('later'):
+                        msg += '\n\n' + tr('Left for later: {later}. Continue the run to process these files again.', later=s['later'])
+                    if s.get('report'):
+                        msg += '\n\n' + tr('Report: {report}', report=s['report'])
                     messagebox.showinfo(window_title, msg)
                 elif item[0] == 'interrupted':
                     if finish():
@@ -190,11 +202,10 @@ def _run_window(state, library_factory):
             messagebox.showerror(window_title, tr('Choose an existing folder with MP3 files.'))
             return
         remember_folder(folder)
-        settings['backup_originals'] = bool(backup_var.get())
         settings['prefer_cued_conflict'] = bool(prefer_cued_var.get())
         save_settings(settings)
         run(folder, recursive=recursive_var.get(), number=number_var.get(), online=online_var.get(),
-            preview=preview_var.get(), backup_files=backup_var.get(),
+            preview=preview_var.get(), skip_processed=skip_var.get(),
             prefer_cued=has_library and prefer_cued_var.get(), session_meta={'kind': 'standardize'})
 
     def offer_resume():
@@ -224,6 +235,7 @@ def _run_window(state, library_factory):
             try:
                 summary = process_folder(folder, conflict_resolver=resolve_conflict,
                                          library=library_factory(), should_stop=running['stop'].is_set,
+                                         conflicts_last=True,
                                          log=lambda m: q.put(('log', m)),
                                          progress=lambda i, t: q.put(('prog', i, t)), **options)
                 q.put(('done', summary))
@@ -254,6 +266,8 @@ def _run_window(state, library_factory):
 
     start_btn.configure(command=start)
     root.protocol('WM_DELETE_WINDOW', on_close)
+    single_instance.attach(root, state['instance'], lambda: running['active'],
+                           lambda path: os.path.isdir(path) and folder_var.set(path))
     root.after(100, poll)
     if state['offer_resume']:
         root.after(200, offer_resume)

@@ -5,11 +5,13 @@ import queue
 import sys
 import threading
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
 from ..core import product
 from ..core import selfupdate as su
 from ..i18n import tr
+from . import dialogs as messagebox
+from .window_state import ensure_visible
 
 
 def maybe_show_update(root):
@@ -48,6 +50,7 @@ def maybe_show_update(root):
 
 def _show_update_dialog(root, info):
     """\"Update / Later" dialog with download progress and a SHA-256 check."""
+    ensure_visible(root)
     dlg = tk.Toplevel(root)
     dlg.title(tr('Update available'))
     try:

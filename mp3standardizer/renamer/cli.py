@@ -14,9 +14,9 @@ import sys
 
 from .. import __version__
 from ..cli_common import (EXIT_ERROR, EXIT_OK, add_global_options, add_json_option, add_resume_command,
-                          add_standardize_options, cmd_resume, cmd_standardize, finish_parser,
+                          add_standardize_options, cmd_resume, cmd_standardize, finish_parser, format_instance,
                           print_json, run_cli)
-from ..core import paths, product
+from ..core import instance, paths, product
 from ..i18n import tr
 
 
@@ -28,6 +28,7 @@ def cmd_doctor(args):
         'data_dir': paths.app_data_dir(),
         'settings': paths.settings_path(),
         'rename_log': paths.default_rename_log(),
+        'instance': instance.status(),
     }
     if args.json:
         print_json(info)
@@ -35,6 +36,7 @@ def cmd_doctor(args):
         print(f"mp3rename {info['version']} — Python {info['python']} ({info['platform']})")
         print(tr('Data folder:      {data_dir}', data_dir=info['data_dir']))
         print(tr('Log:              {rename_log}', rename_log=info['rename_log']))
+        print(format_instance(info['instance']))
     return EXIT_OK
 
 
@@ -69,7 +71,7 @@ def build_parser():
     command.set_defaults(func=cmd_doctor)
 
     command = commands.add_parser('gui', help=tr('open the window (the interface currently targets Windows)'))
-    command.add_argument('--path', default='', help=tr('folder for the standardize window'))
+    command.add_argument('--path', default='', help=tr('folder to open in the window'))
     command.set_defaults(func=cmd_gui)
 
     finish_parser(commands)

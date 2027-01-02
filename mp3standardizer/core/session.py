@@ -26,35 +26,6 @@ class RunInterrupted(SystemExit):
     """The run stopped safely between two steps and can be resumed."""
 
 
-class _Lock:
-    """Lock held by a live run. The OS releases it even if the process is killed."""
-
-    def __init__(self, path):
-        self.path = path
-        self.stream = None
-
-    def acquire(self):
-        stream = open(self.path, 'a+b')
-        try:
-            if os.name == 'nt':
-                import msvcrt
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            stream.close()
-            return False
-        self.stream = stream
-        return True
-
-    def release(self):
-        if self.stream is not None:
-            self.stream.close()
-            self.stream = None
-
-
 def sessions_dir():
     return os.path.join(paths.app_data_dir(), 'sessions')
 
@@ -62,7 +33,7 @@ def sessions_dir():
 class Session:
     def __init__(self, path):
         self.path = path
-        self.lock = _Lock(path + '.lock')
+        self.lock = fs.FileLock(path + '.lock')
         self.start = {}
         self.done = {}          # index in start['files'] -> done entry
         self.intent = None      # open intent, if any
@@ -71,14 +42,14 @@ class Session:
     # ---- creating and loading ----
 
     @classmethod
-    def create(cls, run_id, files, folder, options, backup_root, meta=None):
+    def create(cls, run_id, files, folder, options, report_dir, meta=None):
         folder_path = sessions_dir()
         os.makedirs(folder_path, exist_ok=True)
         session = cls(fs.unique_dest_path(folder_path, run_id + '.jsonl'))
         session.lock.acquire()
         session.start = {'type': 'start', 'run_id': run_id, 'started': time.strftime('%Y-%m-%d %H:%M:%S'),
                          'folder': folder, 'files': list(files), 'options': dict(options),
-                         'backup_root': backup_root, 'meta': dict(meta or {})}
+                         'report_dir': report_dir, 'meta': dict(meta or {})}
         try:
             fs.append_jsonl(session.path, session.start)
         except OSError:
@@ -124,7 +95,7 @@ class Session:
     def describe(self):
         return tr('{started}: {folder} ({done} of {total} files done)',
                   started=self.start.get('started', ''), folder=self.folder,
-                  done=len(self.done), total=len(self.files))
+                  done=len(self.done) - len(self.left_for_later), total=len(self.files))
 
     # ---- journal entries ----
 
@@ -133,8 +104,11 @@ class Session:
         fs.append_jsonl(self.path, entry)
         self.intent = entry
 
-    def write_done(self, index, records, renamed=None, removed=None):
+    def write_done(self, index, records, renamed=None, removed=None, retry=False):
+        """`retry` marks a file that is left for later: locked, unreadable or a postponed conflict."""
         entry = {'type': 'done', 'index': index, 'records': records}
+        if retry:
+            entry['retry'] = True
         if renamed:
             entry['renamed'] = renamed
         if removed:
@@ -147,7 +121,23 @@ class Session:
         fs.append_jsonl(self.path, {'type': 'stage', 'stage': stage})
         self.stage = stage
 
+    @property
+    def left_for_later(self):
+        return [index for index, entry in self.done.items() if entry.get('retry')]
+
+    def requeue(self):
+        """Put the files that were left for later back into the queue."""
+        for index in self.left_for_later:
+            del self.done[index]
+
     # ---- lifetime ----
+
+    def finish(self):
+        """The run is complete: forget it, or keep it if some files were left for later."""
+        if self.left_for_later:
+            self.release()
+        else:
+            self.discard()
 
     def acquire(self):
         return self.lock.stream is not None or self.lock.acquire()
@@ -156,12 +146,18 @@ class Session:
         self.lock.release()
 
     def discard(self):
-        """Forget the run: completed, or the user does not want to continue it."""
+        """Forget the run. Returns False if another window is continuing it right now."""
+        try:
+            if not self.acquire():
+                return False
+        except OSError:
+            pass  # the folder is unavailable: removing the files below will tell
         if self.intent:
             fs.remove_quietly(self.intent.get('tmp'))
         fs.remove_quietly(self.path)
         self.release()
         fs.remove_quietly(self.lock.path)
+        return True
 
 
 def unfinished_sessions():
@@ -186,3 +182,20 @@ def unfinished_sessions():
         else:
             found.append(session)
     return found
+
+
+def is_run_active():
+    """True if a run is working right now in this or another window."""
+    try:
+        names = [n for n in os.listdir(sessions_dir()) if n.endswith('.jsonl')]
+    except OSError:
+        return False
+    for name in names:
+        lock = fs.FileLock(os.path.join(sessions_dir(), name + '.lock'))
+        try:
+            if not lock.acquire():
+                return True
+            lock.release()
+        except OSError:
+            continue
+    return False

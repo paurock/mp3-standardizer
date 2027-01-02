@@ -7,24 +7,36 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 ### Added
 
 - **MP3 Renamer**, a standalone program that standardizes MP3 files without Mixxx: `mp3renamer_gui.exe`, `mp3renamer_cli.exe`, the `mp3rename` command. It has its own releases (`renamer-vX.Y.Z`), updates and data folder and is built from the same core as MP3 Standardizer.
-- **Interrupted runs can be continued** from the same file after a crash, a closed window, a power cut, a disconnected drive or a full disk: a question at the next launch, `resume` on the command line. Free space is checked before each file is written.
-- The window can be closed during the work: the program stops after the current file.
+- **Check and heal an interrupted process** (button and `mp3std heal`): finds unfinished steps, renames missing in the Mixxx database, moved folders, and the duplicates and missing tracks left by a Mixxx rescan. Shows what it found first and changes nothing until confirmed.
+- **Interrupted runs can be continued** from the same file after a crash, a closed window, a power cut, a disconnected drive or a full disk, without selecting files again: a button in the window, `resume` on the command line. Files with errors are tried again.
+- **Stop after the current file** button; closing the window does the same. Progress shows counters, speed and remaining time.
+- **Only one window per data folder.** Launching the program again shows the open window, restored from the taskbar as it was, instead of starting a second copy. Files and the database are changed by one process at a time.
+- A minimized window shows itself when it has a question. Before, a name conflict in a minimized window looked like a hang.
+- "Decide later" in the name conflict window: the run goes on and asks at the end.
+- Files that are already processed according to the log are skipped (`--reprocess` turns this off).
+- `events.log`, and the state of the open window in `doctor`.
 - **Interface languages**: English and Russian, switched in the window, with `--lang` or with `MP3STANDARDIZER_LANG`. Language packs are JSON files; third-party packs are picked up from the `locales` folder in the data folder.
 - The option to keep the file with Mixxx cues is also in the separate standardization window.
 
 ### Changed
 
-- **Originals are no longer copied to `backup` on every run.** The copy can be turned on with a checkbox or `--backup`. A file deleted by a merge is still always copied.
+- **No more backups.** Files are replaced in one step through a temporary file next to them, and nothing is copied to `backup`, including files deleted by a merge: that deletion is permanent and needs a confirmation. Reports are in `reports`. The existing `backup` folder is not touched and can be deleted.
+- **The Mixxx database update catches up with the whole log** in one transaction that is rolled back on any error, and can be repeated. The database is copied only if `MIXXX_BACKUP_DIR` or `--backup-dir` is set.
+- Duplicates added by a Mixxx rescan are merged into the original record, which keeps its ID, cues, playlists, rating and history.
+- Logs (`rename_log.jsonl`) of older versions are read without conversion.
+- Free space is checked before the run and before each file; the online lookup has short timeouts and pauses when there is no connection.
 - Keeping the file with cues automatically counts only cues set by the user. Mixxx adds the main cue, intro and outro to analyzed tracks by itself, and because of them the option almost never worked. If the other file has playlists, crates, rating, history, a comment or a color, the program asks.
 - After such a merge the record of the deleted file is removed from the Mixxx database even if Mixxx has analyzed it, so the record with the cues gets the new path.
 - One locked or damaged file no longer stops the whole run.
 - Code, comments, documentation and `.cmd` file names are in English. The default interface language follows the system.
-- New file and folder names: `report.txt`, `merged_files`, `MP3Standardizer_old_files` (an existing folder with the old name is still used).
+- New file and folder names: `report.txt`, `MP3Standardizer_old_files` (an existing folder with the old name is still used).
 
 ### Fixed
 
 - A file renamed right before a crash was missing from the log, so its path could not be updated in Mixxx.
 - A log line cut off by a crash damaged the next one.
+- A full disk (`WinError 112`) stopped the program with an error and lost the progress.
+- Two copies of the program could change the same files, log and database at once.
 
 ## [1.1.4] - 2027-01-02
 

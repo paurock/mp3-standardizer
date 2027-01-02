@@ -11,20 +11,30 @@ from ..i18n import tr
 from . import mixxx as mx
 from . import standardize as sd
 from . import updater as up
+from .instance import work_lock
 from .files import collect_folder_mp3s, collect_selected_mp3s, common_folder  # noqa: F401  (re-export)
 
 
-def run_pipeline(files, folder=None, *, do_db=False, number=False, online=True, preview=False,
+def run_pipeline(files, folder=None, **options):
+    """See _run_pipeline. Nobody else can write between its two stages."""
+    if options.get('preview') and options.get('session') is None:
+        return _run_pipeline(files, folder, **options)
+    with work_lock():
+        return _run_pipeline(files, folder, **options)
+
+
+def _run_pipeline(files, folder=None, *, do_db=False, number=False, online=True, preview=False,
                  db_path=None, log_path=None, backup_dir=None, old_dupes_dir=None,
                  scan_library=True, move_old=False, log=None, progress=None,
                  conflict_resolver=None, stage=None, plan_ts=None, prefer_cued=False,
-                 backup_files=False, session=None, should_stop=None, on_conflict=''):
+                 session=None, should_stop=None, on_conflict='', skip_processed=False,
+                 conflicts_last=False, observer=None):
     """Standardize the chosen files and (optionally) update the Mixxx database.
 
     Does what step 3 of the pipeline starts:
       1) standardize.process_folder(..., files=files, recursive=False);
       2) if do_db and not preview: build_plan() and apply_plan() for the Mixxx database
-         (after checking that Mixxx is closed, with a database backup).
+         (after checking that Mixxx is closed, in one transaction).
 
     Callbacks:
       log(msg)                 - log line;
@@ -60,7 +70,8 @@ def run_pipeline(files, folder=None, *, do_db=False, number=False, online=True, 
     std = sd.process_folder(
         folder, recursive=False, number=number, online=online, preview=preview,
         log=log, progress=progress, conflict_resolver=conflict_resolver, files=files,
-        prefer_cued=prefer_cued, backup_files=backup_files, library=mx.MixxxLibrary(db_path),
+        prefer_cued=prefer_cued, skip_processed=skip_processed, conflicts_last=conflicts_last,
+        observer=observer, library=mx.MixxxLibrary(db_path),
         session=session, should_stop=should_stop, keep_session=do_db_effective,
         session_meta={'kind': 'pipeline', 'do_db': do_db_effective, 'db_path': db_path, 'log_path': log_path,
                       'backup_dir': backup_dir, 'old_dupes_dir': old_dupes_dir,
@@ -86,26 +97,18 @@ def run_pipeline(files, folder=None, *, do_db=False, number=False, online=True, 
             log(tr('Log: {log_file}', log_file=log_file))
             if not os.path.isfile(log_file):
                 log(tr('Rename log not found: nothing to update.'))
-                plan_c = {'update': 0, 'metadata': 0, 'delete_merged': 0,
-                          'delete_auto_duplicate': 0, 'conflicts': 0, 'not_found': 0}
-                db_result = {'applied': 0, 'metadata_only': 0, 'deleted': 0, 'moved_old': [],
-                             'warnings': [], 'backup': '', 'report': '',
-                             'integrity': up.NOT_REQUIRED}
+                plan_c = up.plan_counts({})
+                db_result = None
             else:
                 plan = up.build_plan(db_path=db_file, log_path=log_file, scan_library=scan_library)
                 plan_c = up.plan_counts(plan)
                 log(up.format_plan(plan, with_details=True))
-                changes = (plan_c['update'] + plan_c['metadata'] + plan_c['delete_merged']
-                           + plan_c['delete_auto_duplicate'])
-                if changes == 0:
+                if up.plan_changes(plan) == 0:
                     if plan_c['conflicts'] or plan_c['not_found']:
                         log(tr('There are no changes to apply; conflicts and records that were not '
                                'found are not applied.'))
                     else:
                         log(tr('The database needs no changes.'))
-                    db_result = {'applied': 0, 'metadata_only': 0, 'deleted': 0, 'moved_old': [],
-                                 'warnings': [], 'backup': '', 'report': '',
-                                 'integrity': up.NOT_REQUIRED}
                 else:
                     log('')
                     log(tr('Applying the changes to the database…'))
@@ -123,7 +126,7 @@ def run_pipeline(files, folder=None, *, do_db=False, number=False, online=True, 
         if db_error:  # the database stage can be repeated by resuming the run
             session.release()
         else:
-            session.discard()
+            session.finish()
 
     return {
         'std': std,
@@ -152,8 +155,8 @@ def format_payload_summary(payload):
             first = db_error.strip().splitlines()[-1] if db_error.strip() else tr('unknown error')
             lines.append(tr('Mixxx database: not updated: {first}', first=first))
         else:
-            changed = (res.get('applied', 0) + res.get('metadata_only', 0) + res.get('deleted', 0))
-            if changed == 0 and not res.get('backup'):
+            changed = sum(res.get(k, 0) for k in ('applied', 'metadata_only', 'repaired', 'deleted', 'orphans'))
+            if changed == 0:
                 lines.append(tr('Mixxx database: no changes were needed.'))
             else:
                 lines.append(
@@ -170,8 +173,10 @@ def format_payload_summary(payload):
                 lines.append(tr('Database report: {report}', report=res['report']))
             if res.get('warnings'):
                 lines.append(tr('Database warnings: {warnings_count}.', warnings_count=len(res['warnings'])))
-    if std.get('backup'):
-        lines.append(tr('Report and log: {backup_root}', backup_root=std['backup']))
+    if std.get('later'):
+        lines.append(tr('Left for later: {later}. Continue the run to process these files again.', later=std['later']))
+    if std.get('report'):
+        lines.append(tr('Report: {report}', report=std['report']))
     return '\n'.join(lines)
 
 

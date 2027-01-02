@@ -10,11 +10,13 @@ command line, tests and third-party programs can use them.
   * fsutil      - path normalization, JSONL log, disk-space checks;
   * library     - music library interface; NullLibrary means "no DJ library";
   * session     - crash-safe run journal used to resume an interrupted run;
+  * instance    - one window per data folder, one writer at a time, events.log;
   * standardize - process_folder(...) and the ID3 parser/writer;
   * selfupdate  - self-update from GitHub Releases (check, download, install).
 
 Only the full program uses these:
-  * mixxx       - reading the Mixxx database, SQLite backup, MixxxLibrary;
+  * mixxx       - reading the Mixxx database, MixxxLibrary;
   * updater     - build_plan(...) / apply_plan(...) for the Mixxx database;
+  * heal        - diagnose() / heal(): repair after interruptions and Mixxx rescans;
   * pipeline    - run_pipeline(...) and collecting the MP3 list for the pipeline.
 """

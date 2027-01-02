@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """Smoke tests of the windows. Skipped without Tkinter or a display."""
+import gc
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import time
@@ -20,13 +22,15 @@ except Exception as ex:
 
 from mp3standardizer import i18n  # noqa: E402
 from mp3standardizer.core import mixxx as mx  # noqa: E402
+from mp3standardizer.core import standardize as sd  # noqa: E402
 from mp3standardizer.core.session import unfinished_sessions  # noqa: E402
-from mp3standardizer.ui import pipeline_app, resume, standardizer_app  # noqa: E402
+from mp3standardizer.ui import heal_dialog, pipeline_app, standardizer_app, window_state  # noqa: E402
 from tests.helpers import make_library, make_mp3  # noqa: E402
 
 
 class WindowTests(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(gc.collect)  # free Tk objects in this thread, not in a worker of another test
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.addCleanup(i18n.set_language, 'en')
@@ -88,10 +92,98 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(app.closed)
         self.assertEqual(len(unfinished_sessions()), 1)
         root, app = self.open_pipeline()
-        with mock.patch.object(resume.messagebox, 'askyesnocancel', return_value=True):
-            app.resume_if_interrupted()
+        app.check_state()
+        root.update()
+        self.assertTrue(app.banner.winfo_manager())
+        app.banner_continue.invoke()
         self.wait(root, app)
         self.assertEqual(sorted(os.listdir(self.music)), [f'Artist - Song {n}.mp3' for n in range(3)])
+        app._on_close()
+
+    def pump(self, root, condition, seconds=20):
+        deadline = time.time() + seconds
+        while not condition() and time.time() < deadline:
+            root.update()
+            time.sleep(0.01)
+        self.assertTrue(condition())
+
+    def test_healing_window(self):
+        for name in os.listdir(self.music):  # a database that lags behind the log
+            con = sqlite3.connect(os.environ['MIXXX_DB_PATH'])
+            con.execute('INSERT INTO track_locations (location, filename, directory) VALUES (?, ?, ?)',
+                        (mx.to_db_path(os.path.join(self.music, name)), name, mx.to_db_path(self.music)))
+            con.commit()
+            con.close()
+        sd.process_folder(self.music, online=False, log=lambda _m: None)
+        root, app = self.open_pipeline()
+        app.check_state()
+        self.pump(root, lambda: app.banner.winfo_manager())
+        app.open_heal()
+        dialog = next(w for w in root.winfo_children() if w.winfo_class() == 'Toplevel')
+        heal_button = next(w for w in _all_widgets(dialog) if w.winfo_class() == 'TButton'
+                           and w.cget('text') == 'Heal')
+        text = next(w for w in _all_widgets(dialog) if w.winfo_class() == 'Text')
+        self.pump(root, lambda: str(heal_button.cget('state')) == 'normal')
+        heal_button.invoke()
+        self.pump(root, lambda: 'Healing is finished' in text.get('1.0', 'end'))
+        self.assertTrue(heal_dialog.heal.is_healthy(heal_dialog.heal.diagnose()))
+        dialog.destroy()
+        app._on_close()
+
+    def test_conflict_dialog_of_a_minimized_window_is_shown(self):
+        make_mp3(os.path.join(self.music, 'f8.mp3'), 'Artist', 'song 1', 8)
+        root, app = self.open_pipeline()
+        app.db_var.set(False)
+        root.update()
+        root.iconify()
+        root.update()
+        if root.state() != 'iconic':
+            self.skipTest('the display cannot minimize windows')
+        seen = []
+
+        def answer():
+            dialog = root.grab_current()
+            if dialog is None:
+                root.after(50, answer)
+                return
+            root.update()
+            seen.append((root.state(), bool(dialog.winfo_viewable())))
+            next(w for w in _all_widgets(dialog) if w.winfo_class() == 'TButton'
+                 and w.cget('text').startswith('Keep both')).invoke()
+        root.after(50, answer)
+        app._start_run()
+        self.wait(root, app)
+        self.assertEqual(seen, [('normal', True)])
+        self.assertEqual(len(os.listdir(self.music)), 4)
+        app._on_close()
+
+    def test_window_is_restored_the_way_it_was(self):
+        root, app = self.open_pipeline()
+        window_state.remember_state(root)
+        for state in ('normal', 'zoomed'):
+            try:
+                root.state(state)
+            except tk.TclError:
+                continue  # X11 has no such state
+            root.update()
+            for _ in range(10):
+                root.iconify()
+                root.update()
+                window_state.bring_to_front(root)
+                root.update()
+                self.assertEqual(root.state(), state)
+        app._on_close()
+
+    def test_stop_button(self):
+        root, app = self.open_pipeline()
+        app._start_run()
+        app.stop_btn.invoke()
+        self.wait(root, app)
+        self.assertEqual(len(unfinished_sessions()), 1)
+        self.assertEqual(app.next_btn.cget('text'), 'Continue from where it stopped')
+        app.next_btn.invoke()
+        self.wait(root, app)
+        self.assertEqual(unfinished_sessions(), [])
         app._on_close()
 
     def test_standalone_window(self):

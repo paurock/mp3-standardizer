@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """An interrupted run must continue from the same file and give the same result."""
 import errno
-import json
 import os
 import shutil
 import subprocess
@@ -161,10 +160,10 @@ class InterruptedRunTests(Sandbox):
 
     def test_low_space_is_detected_before_writing(self):
         with mock.patch.object(fs.shutil, 'disk_usage', return_value=mock.Mock(free=1000)):
-            with self.assertRaises(RunInterrupted):
+            with self.assertRaises(SystemExit):
                 self.process()
         self.assertEqual(sorted(os.listdir(self.music)), ['f_1.mp3', 'f_2.mp3', 'f_3.mp3'])
-        self.assertEqual(len(unfinished_sessions()), 1)
+        self.assertEqual(unfinished_sessions(), [])
 
     def test_stop_request(self):
         answers = iter([False, True])
@@ -188,7 +187,13 @@ class InterruptedRunTests(Sandbox):
         with mock.patch.object(fs, 'write_file_atomic', locked):
             summary = self.process()
         self.assertEqual(summary['errors'], 1)
+        self.assertEqual(summary['later'], 1)
         self.assertIn('f_2.mp3', os.listdir(self.music))
+        # only the locked file is left in the queue, and it is tried again
+        session, = unfinished_sessions()
+        again = self.process(session=session)
+        self.assertEqual((again['errors'], again['total'], len(again['records'])), (0, 3, 3))
+        self.assertNotIn('f_2.mp3', os.listdir(self.music))
         self.assertEqual(unfinished_sessions(), [])
 
     def test_live_run_is_not_offered(self):
@@ -208,16 +213,112 @@ class InterruptedRunTests(Sandbox):
         fs.append_jsonl(path, {'c': 3})
         self.assertEqual(fs.load_jsonl(path), [{'a': 1}, {'c': 3}])
 
-    def test_originals_are_copied_only_on_request(self):
-        def copies():
-            return [n for _, _, names in os.walk(os.path.join(self.data, 'backup')) for n in names
-                    if n.endswith('.mp3')]
+    def test_drive_lost_while_reading_keeps_the_file_in_the_queue(self):
+        with mock.patch.object(sd, 'read_mp3_info', side_effect=OSError(errno.EIO, 'I/O error')), \
+                mock.patch.object(sd.os, 'listdir', side_effect=OSError(errno.EIO, 'I/O error')):
+            with self.assertRaises(RunInterrupted):
+                self.process()
+        session, = unfinished_sessions()
+        self.assertEqual(session.done, {})
+
+    def test_bad_sector_is_an_error_of_one_file(self):
+        real = sd.read_mp3_info
+
+        def read(path):
+            if path.endswith('f_2.mp3'):
+                raise OSError(errno.EIO, 'I/O error')
+            return real(path)
+        with mock.patch.object(sd, 'read_mp3_info', read):
+            self.assertEqual(self.process()['errors'], 1)
+
+    def test_live_session_cannot_be_discarded(self):
+        session = Session.create('run', ['x.mp3'], self.music, {}, self.dir)
+        other = Session.load(session.path)
+        self.assertFalse(other.discard())
+        self.assertTrue(os.path.exists(session.path))
+        session.release()
+        self.assertTrue(other.discard())
+
+    def test_finished_files_are_skipped_by_a_new_run(self):
         self.process()
-        self.assertEqual(copies(), [])
-        for number in range(4, 6):
-            make_mp3(os.path.join(self.music, f'f_{number}.mp3'), 'Artist', f'song {number}', number)
-        self.process(backup_files=True)
-        self.assertEqual(len([n for n in copies() if n.startswith('f_')]), 2, json.dumps(copies()))
+        make_mp3(os.path.join(self.music, 'f_9.mp3'), 'Artist', 'new song', 9)
+        seen = []
+        with mock.patch.object(sd, 'read_mp3_info', side_effect=lambda p, r=sd.read_mp3_info: (seen.append(p), r(p))[1]):
+            summary = self.process(skip_processed=True)
+        self.assertEqual((summary['skipped'], summary['total']), (3, 4))
+        self.assertEqual({os.path.basename(p) for p in seen}, {'f_9.mp3'})
+
+    def test_finished_files_are_skipped_after_the_folder_was_moved(self):
+        self.process()
+        os.rename(self.music, self.music + ' moved')
+        self.music += ' moved'
+        self.assertEqual(self.process(skip_processed=True)['skipped'], 3)
+
+    def test_no_copies_and_no_temporary_files(self):
+        self.process()
+        for folder, _, names in os.walk(self.dir):
+            for name in names:
+                self.assertFalse(name.startswith(fs.TMP_PREFIX), name)
+                if name.lower().endswith('.mp3'):
+                    self.assertEqual(folder, self.music)
+        self.assertNotIn('backup', os.listdir(self.data))
+
+    def test_full_windows_disk(self):
+        error = OSError(errno.EINVAL, 'disk full')
+        error.winerror = 112
+        with mock.patch.object(fs.os, 'replace', side_effect=error):
+            with self.assertRaises(RunInterrupted):
+                self.process()
+        self.assertEqual(sorted(os.listdir(self.music)), ['f_1.mp3', 'f_2.mp3', 'f_3.mp3'])
+        session, = unfinished_sessions()
+        self.assertEqual(self.process(session=session)['total'], 3)
+        self.assertEqual(sorted(self.listing().values()), self.before)
+
+
+class ConflictTests(Sandbox):
+    def setUp(self):
+        super().setUp()
+        make_mp3(os.path.join(self.music, 'a.mp3'), 'Artist', 'song', 1)
+        make_mp3(os.path.join(self.music, 'b.mp3'), 'Artist', 'song', 2)
+        make_mp3(os.path.join(self.music, 'c.mp3'), 'Artist', 'other', 3)
+        self.a, self.b, _ = (self.listing()[n] for n in ('a.mp3', 'b.mp3', 'c.mp3'))
+
+    def process(self, decision, **options):
+        files = [os.path.join(self.music, n) for n in ('a.mp3', 'b.mp3', 'c.mp3')]
+        with mock.patch.object(sd, 'file_added_ns', side_effect=lambda p: p):
+            return sd.process_folder(self.music, files=files, online=False, log=lambda _m: None,
+                                     conflict_resolver=lambda ctx: decision, **options)
+
+    def test_questions_are_asked_last(self):
+        order = []
+        with mock.patch.object(sd, 'file_added_ns', side_effect=lambda p: p):
+            sd.process_folder(self.music, online=False, conflicts_last=True, log=order.append,
+                              conflict_resolver=lambda ctx: order.append('ASKED') or {'action': 'keep_both'})
+        other = next(i for i, m in enumerate(order) if 'Artist - Other.mp3' in m)
+        self.assertLess(other, order.index('ASKED'))
+        self.assertEqual(len(self.listing()), 3)
+
+    def test_decide_later_keeps_the_file_in_the_queue(self):
+        summary = self.process({'action': 'defer'}, conflicts_last=True)
+        self.assertEqual(summary['later'], 1)
+        session, = unfinished_sessions()
+        sd.process_folder('', session=session, log=lambda _m: None,
+                          conflict_resolver=lambda ctx: {'action': 'merge', 'winner': 'current'})
+        self.assertEqual(self.listing()['Artist - Song.mp3'], self.b)
+        self.assertEqual(unfinished_sessions(), [])
+
+    def test_merge_deletes_the_loser_without_a_copy(self):
+        for winner, kept in (('current', self.b), ('existing', self.a)):
+            with self.subTest(winner=winner):
+                shutil.rmtree(self.music)
+                self.setUp()
+                self.process({'action': 'merge', 'winner': winner})
+                self.assertEqual(self.listing()['Artist - Song.mp3'], kept)
+                lost = self.a if kept == self.b else self.b
+                for folder, _, names in os.walk(self.dir):
+                    for name in names:
+                        if name.endswith('.mp3'):
+                            self.assertNotEqual(audio_md5(os.path.join(folder, name)), lost)
 
 
 if __name__ == '__main__':

@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Question about a run that was interrupted (Tkinter)."""
-from tkinter import messagebox
 
 from ..core.session import unfinished_sessions
 from ..i18n import tr
+from . import dialogs as messagebox
 
 
 def ask_to_resume(root, pipeline=True):

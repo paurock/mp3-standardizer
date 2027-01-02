@@ -3,19 +3,29 @@
 import os
 import queue
 import threading
-import time
 import traceback
 
 from ..core import mixxx as mx
 from ..core.updater import *  # noqa: F401,F403
 from ..core.updater import integrity_text
 from ..i18n import tr
-from . import theme
+from . import dialogs as messagebox
+from . import single_instance, theme
 
 
 def run_gui():
+    instance = single_instance.start()
+    if instance is None:
+        return
+    try:
+        _run_window(instance)
+    finally:
+        instance.close()
+
+
+def _run_window(instance):
     import tkinter as tk
-    from tkinter import ttk, messagebox, filedialog
+    from tkinter import ttk, filedialog
     from .. import __version__
 
     root = tk.Tk()
@@ -82,29 +92,10 @@ def run_gui():
                                   'folder (slower)'),
                     variable=scan_var).grid(row=2, column=0, sticky='w', pady=(6, 0))
 
-    backup_preview_var = tk.StringVar()
-    backup_note_var = tk.StringVar()
-    ttk.Separator(opts, orient='horizontal').grid(row=3, column=0, sticky='ew', pady=(8, 6))
-    ttk.Label(opts, text=tr('Backup of the existing Mixxx database before applying:')).grid(row=4, column=0, sticky='w')
-    ttk.Label(opts, textvariable=backup_preview_var, style='Accent.TLabel',
-              wraplength=1040, justify='left').grid(row=5, column=0, sticky='w', padx=(12, 0), pady=(2, 0))
-    ttk.Label(opts, textvariable=backup_note_var, style='Muted.TLabel',
-              wraplength=1040, justify='left').grid(row=6, column=0, sticky='w', padx=(12, 0))
-    ttk.Label(opts, text=tr('Mixxx must be closed. The database is backed up before every update; '
-                            'no changes are made without a backup.'),
-              style='Muted.TLabel').grid(row=7, column=0, sticky='w', pady=(6, 0))
-
-    def update_backup_preview():
-        suggested, _ = backup_path_for(backup_dir)
-        backup_preview_var.set(suggested)
-        stamp = os.path.splitext(os.path.basename(suggested))[0]
-        if stamp.startswith('mixxxdb_'):
-            stamp = stamp[len('mixxxdb_'):]
-        backup_note_var.set(tr('The file is created automatically BEFORE any database change. It '
-                               'is named by the date and time you click “Apply update”; the report '
-                               'is saved next to it as update_report_') + stamp + '.txt')
-
-    update_backup_preview()
+    ttk.Label(opts, wraplength=1040, justify='left', style='Muted.TLabel',
+              text=tr('Mixxx must be closed. All changes are written at once and checked; on any problem the '
+                      'database stays as it was. No copy of the database is made.')).grid(
+        row=3, column=0, sticky='w', pady=(8, 0))
 
     btns = ttk.Frame(root, padding=(10, 8))
     btns.grid(row=2, column=0, sticky='ew')
@@ -172,7 +163,7 @@ def run_gui():
             ))
         set_detail(format_plan(plan, with_details=False))
         c = plan_counts(plan)
-        can_apply = (c['update'] + c['metadata'] + c['delete_merged'] + c['delete_auto_duplicate']) > 0
+        can_apply = plan_changes(plan) > 0
         apply_btn.configure(state='normal' if can_apply else 'disabled')
         status.set(tr('Checked: to update {update}, metadata {metadata}, to delete (merge) '
                       '{delete_merged}, Mixxx duplicates {delete_auto_duplicate}, conflicts '
@@ -180,7 +171,7 @@ def run_gui():
                       update=c['update'], metadata=c['metadata'], delete_merged=c['delete_merged'],
                       delete_auto_duplicate=c['delete_auto_duplicate'], conflicts=c['conflicts'],
                       not_found=c['not_found']))
-        if not state['items']:
+        if not state['items'] and not can_apply:
             set_detail(format_plan(plan) + tr('\n\nNo changes: nothing to apply.'))
 
     def on_select(_event=None):
@@ -200,11 +191,9 @@ def run_gui():
                 if item[0] == 'plan':
                     check_btn.configure(state='normal')
                     fill_plan(item[1])
-                    update_backup_preview()
                 elif item[0] == 'applied':
                     check_btn.configure(state='normal')
                     apply_btn.configure(state='disabled')
-                    update_backup_preview()
                     res = item[1]
                     set_detail(format_apply_result(res))
                     status.set(tr('Done'))
@@ -223,7 +212,6 @@ def run_gui():
                     check_btn.configure(state='normal')
                     apply_btn.configure(state='normal' if state.get('plan') else 'disabled')
                     status.set(tr('Error'))
-                    update_backup_preview()
                     set_detail(item[1])
                     messagebox.showerror(tr('Update paths in Mixxx'), tr('An error occurred; see the '
                                                                      'window for details.'))
@@ -256,7 +244,7 @@ def run_gui():
             try:
                 plan = build_plan(db_path=db_sel, log_path=log_sel, scan_library=scan)
                 q.put(('plan', plan))
-            except Exception:
+            except (Exception, SystemExit):
                 q.put(('error', traceback.format_exc()))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -270,26 +258,15 @@ def run_gui():
                                                              'unknown. Close Mixxx and try again.'))
             return
         c = plan_counts(plan)
-        ts = time.strftime('%Y%m%d_%H%M%S')
-        backup_file, ts = backup_path_for(backup_dir, ts)
-        stamp = os.path.splitext(os.path.basename(backup_file))[0]
-        if stamp.startswith('mixxxdb_'):
-            stamp = stamp[len('mixxxdb_'):]
-        backup_preview_var.set(backup_file)
-        report_file = os.path.join(backup_dir, f'update_report_{stamp}.txt')
         msg = (tr('Apply the changes to the Mixxx database?\n\n'
                   'Paths to update: {update}\nMetadata only: {metadata}\n'
                   'Records to delete (merge): {delete_merged}\n'
                   'Duplicates created by Mixxx to delete: {delete_auto_duplicate}\n'
                   'Conflicts and records that were not found are not applied.\n\n'
-                  'The existing Mixxx database will be backed up first:\n'
-                  '{backup_file}\n\nThe report will be saved next to it:\n'
-                  '{report_file}\n\nContinue?',
+                  'Continue?',
                   update=c['update'], metadata=c['metadata'], delete_merged=c['delete_merged'],
-                  delete_auto_duplicate=c['delete_auto_duplicate'], backup_file=backup_file,
-                  report_file=report_file))
+                  delete_auto_duplicate=c['delete_auto_duplicate']))
         if not messagebox.askyesno(tr('Update paths in Mixxx'), msg):
-            update_backup_preview()
             return
         check_btn.configure(state='disabled')
         apply_btn.configure(state='disabled')
@@ -299,9 +276,9 @@ def run_gui():
         def worker():
             try:
                 res = apply_plan(plan, move_old=move_old, backup_dir=backup_dir, old_dupes_dir=old_dupes_dir,
-                                 log=lambda m: None, ts=ts)
+                                 log=lambda m: None)
                 q.put(('applied', res))
-            except Exception:
+            except (Exception, SystemExit):
                 q.put(('error', traceback.format_exc()))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -309,5 +286,6 @@ def run_gui():
     tree.bind('<<TreeviewSelect>>', on_select)
     check_btn.configure(command=start_check)
     apply_btn.configure(command=start_apply)
+    single_instance.attach(root, instance, lambda: str(check_btn.cget('state')) == 'disabled')
     root.after(100, poll)
     root.mainloop()

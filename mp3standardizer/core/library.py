@@ -14,6 +14,9 @@ class NullLibrary:
     def check_ready(self):
         """Raise SystemExit if files must not be changed right now."""
 
+    def check_still_ready(self):
+        """Raise RunInterrupted if the run must stop, for example because Mixxx was started."""
+
     def roots(self):
         return []
 

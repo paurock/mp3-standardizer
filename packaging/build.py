@@ -20,7 +20,8 @@ from mp3standardizer.core.win_version import write_version_file  # noqa: E402
 # The renamer is built without the Mixxx part. A build that still needs one of
 # these modules fails its smoke test, and tests/test_renamer.py catches it earlier.
 MIXXX_MODULES = ('mp3standardizer.cli', 'mp3standardizer.core.mixxx', 'mp3standardizer.core.updater',
-                 'mp3standardizer.core.pipeline', 'mp3standardizer.ui.pipeline_app',
+                 'mp3standardizer.core.pipeline', 'mp3standardizer.core.heal',
+                 'mp3standardizer.ui.pipeline_app', 'mp3standardizer.ui.heal_dialog',
                  'mp3standardizer.ui.updater_app', 'sqlite3')
 
 # product -> (asset, entry script, description, windowed)

@@ -27,7 +27,7 @@ Standardize MP3 names and tags (folders or files).
 - `--number`: number files `10.`, `20.`, … by the time they were added.
 - `--no-online`: no Deezer/iTunes lookup.
 - `--preview`: show the actions, change nothing.
-- `--backup`: copy every original to the run folder before changing it (off by default).
+- `--reprocess`: also process files that the rename log lists as done (skipped by default).
 - `--on-conflict keep-both|skip`: what to do on a name conflict (default `keep-both`).
 - `--prefer-cued`: `mp3std` only; keep the file with user-set Mixxx cues if only one of the two has them.
 - `--json`: JSON summary on stdout, the log goes to stderr.
@@ -36,13 +36,17 @@ Standardize MP3 names and tags (folders or files).
 
 Continue the latest interrupted run from the same file with its original options. `--list` only lists the runs, `--discard` forgets them.
 
+### `mp3std heal [--apply] [--yes] [--json] [--db PATH] [--log PATH] [--no-scan]`
+
+Check the log, the disk and the Mixxx database after an interruption, moved folders or a Mixxx rescan. Changes nothing without `--apply`. Alias: `check-and-heal`.
+
 ### `mp3std update-db [options]`
 
-Preview or apply the Mixxx database update from the rename log.
+Preview or apply all changes of the rename log that are missing in the Mixxx database. Can be repeated.
 
 - `--apply`: apply the changes (preview otherwise).
 - `--yes`: do not ask for confirmation.
-- `--db PATH`, `--log PATH`, `--backup-dir DIR`, `--old-dupes-dir DIR`: override the paths.
+- `--db PATH`, `--log PATH`, `--backup-dir DIR`, `--old-dupes-dir DIR`: override the paths. The database is copied only if `--backup-dir` or `MIXXX_BACKUP_DIR` is set.
 - `--move-old`: move old duplicate files after a successful update.
 - `--no-scan`: do not search the whole library for a file.
 - `--json`
@@ -53,7 +57,7 @@ Standardization and then the database update. Options of `standardize` and `upda
 
 ### `doctor [--json]`, `gui` (both programs)
 
-Show the version and paths; open the window. `mp3std gui [pipeline|standardize|update-db]`.
+Show the version, the paths and the open window (`instance` in JSON); open the window or show the one that is already open. `mp3std gui [pipeline|standardize|update-db]`.
 
 ## Exit codes
 
@@ -71,7 +75,6 @@ Safe use on a copy of the database:
 ```powershell
 $env:MP3STANDARDIZER_DATA_DIR = "C:\Temp\data"
 $env:MIXXX_DB_PATH = "C:\Temp\mixxxdb_copy.sqlite"
-$env:MIXXX_BACKUP_DIR = "C:\Temp\backup"
 mp3std update-db --apply --yes
 ```
 
@@ -79,7 +82,8 @@ mp3std update-db --apply --yes
 
 - Close Mixxx before changing files or the database. `mp3std` checks this and refuses to work otherwise.
 - Use copies of the database and music for tests.
-- Originals are not copied unless `--backup` is given.
+- No copies of music files are made. A merge deletes a file for good; the command line never merges unless `--prefer-cued` is given.
+- Only one process at a time changes files of a data folder; another one exits with code `1`.
 
 ## Development
 

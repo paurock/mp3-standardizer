@@ -57,7 +57,7 @@ After files are renamed by hand or by another program, Mixxx loses them: the dat
 
 The stages are also available separately: `mp3std gui standardize` and `mp3std gui update-db`, or the `.cmd` files in the repository root.
 
-If Mixxx was opened between the two stages, it may have imported the renamed files as new tracks. Empty duplicates (no cues, BPM, rating, history or analysis) are recognized and removed, and the old record with the data gets the new path. Duplicates that hold user data are reported as conflicts and never deleted.
+If something went wrong (the run was interrupted, folders were moved, Mixxx was opened too early), click **Check and heal an interrupted process**. See [Healing](#healing).
 
 ---
 
@@ -81,24 +81,25 @@ A file is marked **need review** when the year or album could not be determined,
 | Number files | `--number` | by the time the files were added |
 | Look up album / year / genre / cover | `--no-online` turns it off | |
 | Preview only | `--preview` | changes nothing |
-| Copy the originals to the backup folder | `--backup` | **off by default** |
-| On a conflict, keep the file that has Mixxx cues | `--prefer-cued` | MP3 Standardizer only, off by default |
+| Skip files that are already processed | `--reprocess` turns it off | by the rename log; on by default |
+| On a conflict, keep the file that has Mixxx cues | `--prefer-cued` | MP3 Standardizer only, off by default; the other file is deleted for good |
 
-### Backup of the originals
+### No backups
 
-By default the originals are **not** copied. Each file is first written completely to a temporary file next to it and only then replaces the old one, so a failure does not leave a damaged track. With the option on, every changed file is first copied to the run folder.
+**The program does not make copies of your files.** Each new file is written completely to a temporary file in the same folder, its audio is checked, and only then it replaces the old one in a single step. A failure leaves either the old file or the finished new one.
 
-One exception works regardless of the option: a file that is deleted by a **merge** is always copied to `merged_files` in the run folder first.
+A **merge deletes a file for good**; the window says so and asks for confirmation. If you want copies, make them yourself before the run.
 
-Each run creates `<data folder>/backup/<date_time>_<folder>/` with `report.txt` and a copy of the log.
+Each run writes `reports/<date_time>_<folder>/` with `report.txt` and the log lines of that run to the data folder. The `backup` folder of older versions is no longer used. The program does not touch it; delete it when you do not need it.
 
 ### Name conflicts
 
 If two files in one folder would get the same name, a comparison window opens:
 
 - **Keep both files** (default): the second one gets the year or a `(2)` suffix;
-- **Merge: keep A** or **keep B**: the other file is deleted after a copy is made;
-- **Skip**: the file is not changed.
+- **Merge: keep A** or **keep B**: the other file is deleted without a copy, after a confirmation;
+- **Skip**: the file is not changed;
+- **Decide later**: the run goes on and the question is asked again at the end.
 
 The command line keeps both files, or skips the file with `--on-conflict skip`.
 
@@ -115,10 +116,29 @@ The command line keeps both files, or skips the file with `--on-conflict skip`.
 
 Every step is written to a journal before it is made. If the program is closed, the computer loses power, the drive is disconnected or the disk becomes full, the run can be continued **from the same file**, with the same options and numbering:
 
-- **window:** the next launch offers to continue; after a full disk, free some space and click **Continue the run**;
+- **window:** click **Continue from where it stopped** on the summary step or in the banner at the next launch. Nothing has to be selected again;
 - **command line:** `mp3std resume` or `mp3rename resume` (`--list` shows the interrupted runs, `--discard` forgets them).
 
-The window can also be closed on purpose during the work: the program finishes the current file and stops. In MP3 Standardizer the journal also covers the database stage. Free space is checked before each file is written. One locked or damaged file does not stop the run; it is listed among the errors.
+**Stop after the current file** stops a run safely; closing the window does the same. Free space is checked before each file. A locked or damaged file does not stop the run: it stays in the queue and is tried again when the run is continued. Files that are already done are not processed again.
+
+### One window
+
+Only one window can work with a data folder. Launching the program again shows the window that is already open, even if it is minimized, together with a question that waits for an answer. A minimized window also shows itself when it has a question. If the open window does not respond, you can wait or, after a confirmation, close it by force; a second one never starts beside it. The window and the command line cannot change files at the same time either.
+
+The data folder has `events.log` with launches and window events; `mp3std doctor` shows the process and the state of the window.
+
+---
+
+## Healing
+
+*MP3 Standardizer only.* **Check and heal an interrupted process** on step 1, on the summary step, or `mp3std heal` finds and repairs:
+
+- steps interrupted by a crash, and temporary files left by it;
+- renames and merges that are in the log but not in the Mixxx database, from any number of earlier runs, including after you restore an older database;
+- files moved to another folder after processing: they are found by size and `audio_md5`;
+- the results of opening Mixxx too early: tracks marked as missing and duplicates added by its rescan. The original record with your cues, playlists, rating and history stays with its ID and gets the right path. If a duplicate has data of yours, the data is moved to the original record; if it is not clear what to keep, both stay and a conflict is reported.
+
+The check changes nothing and shows what was found. Changes are made only after you click **Heal** (`--apply`), with Mixxx closed. Healing can be repeated: with nothing to repair it changes nothing. Then the interrupted run can be continued.
 
 ---
 
@@ -133,14 +153,13 @@ A language pack is one JSON file. To use a third-party pack, put it in the `loca
 ## How the Mixxx database is updated
 
 - The preview comes first; the changes are applied only after confirmation, with Mixxx closed.
-- **Before every update the database is backed up** to `Desktop\MixxxDB_backup\mixxxdb_<date>_<time>.sqlite`, with a report next to it. Existing backups are never overwritten. `PRAGMA integrity_check` runs after the update.
+- **All changes are made in one transaction.** `PRAGMA integrity_check` and the references are checked before it is completed; on any error, or if Mixxx is started meanwhile, everything is rolled back. The database is not copied unless you set `MIXXX_BACKUP_DIR` or `--backup-dir`.
+- The whole rename log is applied, not only the last run. Changes that are already in the database are skipped, so the update can be repeated. Logs of older versions are read as they are.
 - The new file for a record is found by the exact path from the log, then by the folder from the database plus the new name and `audio_md5`, then by `audio_md5` across the library (`--no-scan` turns the last one off). A changed library root, for example `F:` → `G:`, is handled too.
-- **Updated:** `location`, `filename`, `directory`, `filesize`, `fs_deleted`, `needs_verification` in `track_locations`; non-empty `artist`, `title`, `album`, `year`, `genre`, `album_artist`, `composer`, `grouping` in `library`.
-- **Never changed:** cues and hotcues, BPM, beatgrid, key, rating, color, comment, track number, playlists, crates, history, ReplayGain, cover, analysis. IDs stay the same.
-- Conflicts (taken path, different audio, several candidates, two tracks for one path) are not applied and go to the report.
+- **Updated:** `location`, `filename`, `directory`, `filesize`, `fs_deleted`, `needs_verification` in `track_locations`; non-empty `artist`, `title`, `album`, `year`, `genre`, `tracknumber`, `album_artist`, `composer`, `grouping` in `library`.
+- **Never changed:** cues and hotcues, BPM, beatgrid, key, rating, color, comment, playlists, crates, history, ReplayGain, cover, analysis. IDs stay the same. Duplicates added by a Mixxx rescan are merged into the original record, see [Healing](#healing).
+- Conflicts (path taken by another track, different audio, several candidates, two tracks for one path) are not applied and go to the report.
 - `--move-old` moves old duplicate files to `Desktop\MP3Standardizer_old_files` after a successful update, if the database no longer refers to them and the audio is identical.
-
-**Restoring manually:** close Mixxx, copy the file from `MixxxDB_backup` over `%LOCALAPPDATA%\Mixxx\mixxxdb.sqlite` and delete the `-wal`/`-shm` files next to it.
 
 ---
 
@@ -151,6 +170,7 @@ mp3std standardize PATH...     # names and tags only
 mp3std update-db [--apply]     # database by the log; a preview without --apply
 mp3std run PATH... [--yes]     # both stages
 mp3std resume                  # continue an interrupted run
+mp3std heal [--apply]          # check and repair; only a check without --apply
 mp3std doctor                  # version and detected paths
 ```
 
@@ -158,12 +178,12 @@ mp3std doctor                  # version and detected paths
 
 | Variable | Purpose |
 |---|---|
-| `MP3STANDARDIZER_DATA_DIR` | data folder (settings, log, journals, backups) |
+| `MP3STANDARDIZER_DATA_DIR` | data folder (settings, log, journals, reports) |
 | `MP3STANDARDIZER_LANG` | interface language |
 | `MP3STANDARDIZER_LOG` | rename log |
 | `MP3STANDARDIZER_UPDATE_CHECK` | update check: `1` on, `0` off |
 | `MIXXX_DB_PATH` | Mixxx database |
-| `MIXXX_BACKUP_DIR` | database backups |
+| `MIXXX_BACKUP_DIR` | copy the database here before updates; no copy if not set |
 | `MIXXX_OLD_DUPES_DIR` | old duplicate files |
 
 ## Self-update
@@ -178,7 +198,7 @@ The built EXE files check GitHub Releases at most once a day and offer to instal
 - The cover in the Mixxx database is not updated.
 - The online lookup sends the artist and title to Deezer, iTunes and MusicBrainz. Turn it off if you do not want that.
 
-Do not publish `mixxxdb.sqlite`, `rename_log.jsonl`, `settings.json` or the `backup` and `sessions` folders: they contain paths and data of your library.
+Do not publish `mixxxdb.sqlite`, `rename_log.jsonl`, `settings.json` or the `reports` and `sessions` folders: they contain paths and data of your library.
 
 ## License
 

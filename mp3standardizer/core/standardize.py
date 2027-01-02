@@ -11,12 +11,13 @@ Pure Python (standard library only), no Tkinter, no OS or Mixxx dependency:
     is looked up in Deezer/iTunes by title, artist and track duration;
   * optionally numbers files "10. ", "20. ", ... by the time they were added and writes TRCK;
   * marks doubtful files for a manual check;
-  * never touches the audio and puts the originals into a backup;
+  * never touches the audio; a file is replaced atomically, without backup copies;
   * journals every step, so an interrupted run can be resumed (see core.session).
 
 Main entry point: process_folder(...). Both programs use it: the full one passes
 MixxxLibrary, the standalone renamer works with NullLibrary.
 """
+import contextlib
 import glob
 import hashlib
 import io
@@ -27,12 +28,14 @@ import struct
 import sys
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 
 from ..i18n import tr
 from . import fsutil as fs
+from .instance import work_lock
 from .library import NullLibrary
-from .paths import backup_base_dir, default_rename_log, file_added_ns
+from .paths import default_rename_log, file_added_ns, reports_dir
 from .session import RunInterrupted, Session
 from .settings import load_settings, save_settings  # noqa: F401  (re-export for compatibility)
 
@@ -274,6 +277,9 @@ def sanitize_name(name):
     name = re.sub(r'\s+', ' ', name)
     name = re.sub(r'[\s\-]+$', '', name)
     name = re.sub(r'^[\s\-]+', '', name)
+    # file systems allow 255 characters (bytes on Linux); leave room for a number and a suffix
+    while len(name) > 200 or len(name.encode('utf-8')) > 220:
+        name = name[:-1].rstrip(' -')
     return name + ext
 
 
@@ -404,19 +410,56 @@ def guess_genre(artist, album, title):
 
 
 class MetadataResolver:
-    def __init__(self, timeout=15):
+    """Album, year, genre and cover lookup.
+
+    Never holds the run for long: short timeouts, one retry, and after several
+    failures in a row the lookup is off for a few minutes (`offline`).
+    """
+
+    ATTEMPTS = 2
+    MAX_FAILURES = 4
+    PAUSE = 300
+
+    def __init__(self, timeout=8):
         self.timeout = timeout
         self.album_cache = {}
         self.cover_cache = {}
         self.musicbrainz_cache = {}
+        self.lookup_cache = {}
         self.last_musicbrainz_request = 0.0
         self.last_error = ''
+        self.failures = 0
+        self.offline_until = 0.0
+
+    @property
+    def offline(self):
+        return time.monotonic() < self.offline_until
+
+    def _download(self, url, headers, limit=None):
+        if self.offline:
+            raise OSError(tr('no connection to the lookup services'))
+        request = urllib.request.Request(url, headers=dict({'User-Agent': USER_AGENT}, **headers))
+        for attempt in range(self.ATTEMPTS):
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                    data = response.read(limit) if limit else response.read()
+                self.failures = 0
+                return data
+            except urllib.error.HTTPError as ex:
+                self.failures = 0  # the service answers, so the connection works
+                if ex.code not in (429, 500, 502, 503, 504) or attempt + 1 == self.ATTEMPTS:
+                    raise
+            except OSError:
+                if attempt + 1 == self.ATTEMPTS:
+                    self.failures += 1
+                    if self.failures >= self.MAX_FAILURES:
+                        self.failures = 0
+                        self.offline_until = time.monotonic() + self.PAUSE
+                    raise
+            time.sleep(1)
 
     def _get_json(self, url):
-        req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept': 'application/json'})
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
-            data = r.read()
-        return json.loads(data.decode('utf-8'))
+        return json.loads(self._download(url, {'Accept': 'application/json'}).decode('utf-8'))
 
     def get_cover(self, url):
         if not url:
@@ -424,11 +467,8 @@ class MetadataResolver:
         if url in self.cover_cache:
             return self.cover_cache[url]
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                img = r.read(2_500_000)
+            img = self._download(url, {}, 2_500_000)
         except Exception:
-            self.cover_cache[url] = None
             return None
         if img[:3] == b'\xff\xd8\xff' or img[:8] == b'\x89PNG\r\n\x1a\n':
             self.cover_cache[url] = img
@@ -1067,25 +1107,42 @@ def preferred_cue_winner(current, existing):
     return None if sides[loser][1] else winner
 
 
-def _copy_loser_to_backup(src_path, backup_root):
-    """Back up the losing file before a merge."""
-    if not backup_root:
-        return ''
-    d = os.path.join(backup_root, 'merged_files')
-    os.makedirs(d, exist_ok=True)
-    return fs.copy_file_safe(src_path, fs.unique_dest_path(d, os.path.basename(src_path)))
+def _count(records):
+    """Counters of a run by the record status."""
+    def number(status):
+        return sum(1 for r in records if r['status'] == status)
+    return {'updated': number('updated'), 'check': number('check'), 'skipped': number('skipped'),
+            'errors': number('error'),
+            'merged': sum(1 for r in records if r['status'] == 'merged' or r.get('action') == 'merged_current')}
+
+
+class _Postponed(Exception):
+    """A name conflict found while the questions are left for the end of the run."""
+
+
+def _processed_index(log_path):
+    """Files finished by earlier runs: {path key: entry} and {(name, size): [entry]}."""
+    by_path, by_name = {}, {}
+    for entry in fs.load_jsonl(log_path):
+        if entry.get('status') not in ('updated', 'check', 'merged') or not entry.get('old_path'):
+            continue
+        by_path.pop(fs.norm_key(entry['old_path']), None)
+        if entry.get('action') == 'rename' and entry.get('new_path'):
+            by_path[fs.norm_key(entry['new_path'])] = entry
+            by_name.setdefault((str(entry.get('new_basename')).lower(), entry.get('new_size')), []).append(entry)
+    return by_path, by_name
 
 
 def process_folder(folder, recursive=False, number=False, online=True, preview=False, log=None, progress=None,
-                   conflict_resolver=None, files=None, prefer_cued=False, backup_files=False,
-                   library=None, session=None, session_meta=None, keep_session=False, should_stop=None):
+                   conflict_resolver=None, files=None, prefer_cued=False, library=None,
+                   session=None, session_meta=None, keep_session=False, should_stop=None,
+                   skip_processed=False, conflicts_last=False, observer=None):
     """Process a folder or an explicit list of files (`files`).
 
     The pipeline uses `files` when the user picked individual tracks or
     unchecked some in the list. `folder` is then the common folder of the
-    chosen files (for the backup name and relative paths).
-    `backup_files` copies every original to the run folder before changing it. A file
-    that loses a merge is always copied there, because a merge deletes it.
+    chosen files. No backup copies are made: a file is replaced atomically, and a
+    file that loses a merge is deleted for good.
     `prefer_cued` automatically keeps the side with Mixxx cues when only one side
     of a conflict has them; otherwise the resolver decides.
     `library` is the DJ library the files may belong to (see core.library);
@@ -1095,15 +1152,21 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
     disk), pass `session=Session.load(...)` to continue from the same file;
     the other options are then taken from the session. `should_stop()` is checked
     between files. An interrupted run raises RunInterrupted.
+    `skip_processed` leaves out files that an earlier run has finished (by the log).
+    `conflicts_last` asks about name conflicts after all the other files. The resolver may
+    answer {'action': 'defer'}: the file then stays in the session for the next resume,
+    just like a file that was locked.
+    `observer(dict)` is told about the current file and the counters before each file.
     `session_meta` is stored in the session for the caller; `keep_session` leaves
     the finished session on disk so that the caller can complete its own stage.
     """
     library = library or NullLibrary()
     try:
-        return _process_folder(
-            folder, recursive, number, online, preview, log or print, progress, conflict_resolver, files,
-            prefer_cued, backup_files, library, session, session_meta, keep_session,
-            should_stop or (lambda: False))
+        with contextlib.nullcontext() if preview and session is None else work_lock():
+            return _process_folder(
+                folder, recursive, number, online, preview, log or print, progress, conflict_resolver, files,
+                prefer_cued, library, session, session_meta, keep_session,
+                should_stop or (lambda: False), skip_processed, conflicts_last, observer)
     finally:
         library.close()
         if session is not None and not keep_session:
@@ -1111,7 +1174,8 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
 
 
 def _process_folder(folder, recursive, number, online, preview, log, progress, conflict_resolver, files,
-                    prefer_cued, backup_files, library, session, session_meta, keep_session, should_stop):
+                    prefer_cued, library, session, session_meta, keep_session, should_stop, skip_processed,
+                    conflicts_last, observer):
     resumed = session is not None
     if resumed:
         if not session.acquire():
@@ -1120,7 +1184,8 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         number = bool(session.options.get('number'))
         online = bool(session.options.get('online'))
         prefer_cued = bool(session.options.get('prefer_cued'))
-        backup_files = bool(session.options.get('backup_files'))
+        skip_processed = bool(session.options.get('skip_processed'))
+        session.requeue()
     folder = os.path.abspath(folder)
     if not os.path.isdir(folder):
         raise SystemExit(tr('Folder not found: {folder}', folder=folder))
@@ -1159,7 +1224,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         + (tr(' [PREVIEW]') if preview else ''))
     if not n:
         return {'folder': folder, 'total': 0, 'updated': 0, 'skipped': 0, 'check': 0, 'errors': 0,
-                'merged': 0, 'backup': '', 'report': '', 'records': []}
+                'merged': 0, 'later': 0, 'report_dir': '', 'report': '', 'records': []}
 
     if library.error:
         raise SystemExit(tr('Could not open the Mixxx database: {error}', error=library.error))
@@ -1167,58 +1232,52 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         library.check_ready()
     library_roots = library.roots()
 
-    backup_root = ''  # run folder: the report, a copy of the log, merged files and optional backups
-    report_path = ''
-    run_log_path = ''
+    report_dir = report_path = ''
     permanent_log = default_rename_log()
     run_id = session.start['run_id'] if resumed else time.strftime('%Y%m%d_%H%M%S') + f'_{os.getpid()}'
     if not preview:
-        backup_root = session.start['backup_root'] if resumed else os.path.join(
-            backup_base_dir(),
-            time.strftime('%Y%m%d_%H%M%S') + '_' + sanitize_name(os.path.basename(folder) or 'folder'))
+        report_dir = (resumed and session.start.get('report_dir')) or os.path.join(reports_dir(), run_id)
         try:
-            os.makedirs(backup_root, exist_ok=True)
+            os.makedirs(report_dir, exist_ok=True)
+            fs.require_space(report_dir, 20 * 1024 * 1024)  # the logs and the report
+            sizes = {}
+            for path in files:
+                try:
+                    sizes[os.path.dirname(path)] = max(sizes.get(os.path.dirname(path), 0), os.path.getsize(path))
+                except OSError:
+                    pass
+            for dir_path, size in sizes.items():
+                fs.require_space(dir_path, size)
             if not resumed:
                 session = Session.create(
                     run_id, files, folder,
                     {'number': number, 'online': online, 'prefer_cued': prefer_cued,
-                     'backup_files': backup_files}, backup_root, session_meta)
+                     'skip_processed': skip_processed}, report_dir, session_meta)
         except OSError as ex:
             raise SystemExit(tr('Could not prepare the run, no file was changed: {ex}', ex=ex))
-        report_path = os.path.join(backup_root, 'report.txt')
-        run_log_path = os.path.join(backup_root, 'rename_log.jsonl')
+        report_path = os.path.join(report_dir, 'report.txt')
 
     current_to_orig = {}
     removed_paths = set()
 
-    def log_write(entry):
+    def log_entry(entry, **values):
         if preview:
             return
-        e = {'ts': time.strftime('%Y-%m-%d %H:%M:%S'), 'run_id': run_id,
-             'folder': fs.to_db_path(folder)}
-        e.update(entry)
+        entry = dict({'ts': time.strftime('%Y-%m-%d %H:%M:%S'), 'run_id': run_id,
+                      'folder': fs.to_db_path(folder)}, **dict(entry, **values))
         try:
-            fs.append_jsonl(permanent_log, e)
+            fs.append_jsonl(permanent_log, entry)
         except OSError as ex:
             # Without the log the database could not be updated: stop here, the
             # open intent in the session will be settled when the run is resumed.
             raise RunInterrupted(tr('Could not write the rename log: {ex}', ex=ex))
-        if run_log_path:
-            try:
-                fs.append_jsonl(run_log_path, e)
-            except Exception:
-                pass
+
+    def log_write(entry):
+        log_entry(entry)
 
     def wal_write_pending(entry):
         """Write a 'pending' intent to the log before changing anything."""
-        if preview:
-            return
-        e = dict(entry)
-        e['status'] = 'pending'
-        try:
-            fs.append_jsonl(permanent_log, e)
-        except OSError as ex:
-            raise RunInterrupted(tr('Could not write the rename log: {ex}', ex=ex))
+        log_entry(entry, status='pending')
 
     def db_original_for(current_path):
         return current_to_orig.get(fs.norm_key(current_path), current_path)
@@ -1262,6 +1321,9 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         d = os.path.normcase(os.path.dirname(p))
         reserved.setdefault(d, set()).add(os.path.normcase(os.path.basename(p)))
 
+    processed_by_path, processed_by_name = (_processed_index(permanent_log) if skip_processed and not number
+                                            else ({}, {}))
+    left_for_later = []  # [True] - the current file must be tried again when the run is resumed
     settled_merges = set()
     renamed_now = []
     removed_now = []
@@ -1272,24 +1334,10 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
             current_to_orig.pop(fs.norm_key(old_path), None)
         renamed_now.append([new_path, old_path])
 
-    def copy_original(path, dir_path, bname):
-        # files selected outside the common folder stay inside backup_root
-        try:
-            rel = os.path.relpath(dir_path, folder)
-        except ValueError:
-            rel = ''
-        inside = rel and rel != '.' and not rel.startswith('..') and not os.path.isabs(rel)
-        backup_dir = os.path.join(backup_root, rel) if inside else backup_root
-        os.makedirs(backup_dir, exist_ok=True)
-        target = os.path.join(backup_dir, bname)
-        if not os.path.exists(target):
-            fs.copy_file_safe(path, target)
-
     def delete_loser(idx, path, entry, record):
-        """Delete the file that lost a merge; its copy is made first, whatever the settings."""
+        """Delete the file that lost a merge. This cannot be undone: no copy is made."""
         if preview:
             return
-        _copy_loser_to_backup(path, backup_root)
         session.write_intent({'index': idx, 'kind': 'merge', 'loser': path, 'entry': entry,
                               'record': record})
         wal_write_pending(entry)
@@ -1325,10 +1373,10 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         if not is_ready(new_path):
             if not is_ready(old_path) or os.path.exists(new_path):
                 return  # the file was not changed yet: it is processed again
-            os.rename(old_path, new_path)
+            fs.rename_file(old_path, new_path)
         elif os.path.abspath(old_path) != os.path.abspath(new_path) and is_ready(old_path):
             # the same file under a name that differs only in case
-            os.rename(old_path, new_path)
+            fs.rename_file(old_path, new_path)
         remember_rename(old_path, new_path)
         log_write(entry)
         records.append(intent['record'])
@@ -1336,7 +1384,13 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         renamed_now.clear()
         log(tr('[RESUMED] {src} -> {dst}', src=entry['old_basename'], dst=entry['new_basename']))
 
-    def process_one(idx, path):
+    def skip_as_processed(bname):
+        log(tr('[OK] {bname}: already processed by an earlier run', bname=bname))
+        records.append({'src': bname, 'dst': bname, 'status': 'skipped',
+                        'notes': [tr('already processed by an earlier run')],
+                        'in_library': False, 'outside_library': False})
+
+    def process_one(idx, path, last_pass=True):
         bname = os.path.basename(path)
         dir_path = os.path.dirname(path)
         dkey = os.path.normcase(dir_path)
@@ -1353,9 +1407,17 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                             'in_library': False, 'outside_library': False})
             reserved.get(dkey, set()).discard(os.path.normcase(bname))
             return
+        if skip_processed and not number:
+            entry = processed_by_path.get(fs.norm_key(old_abs))
+            if entry and entry.get('new_size') == os.path.getsize(old_abs):
+                skip_as_processed(bname)
+                return
         try:
             info = read_mp3_info(old_abs)
         except Exception as e:
+            if fs.is_fatal_disk_error(e):
+                os.listdir(dir_path)  # raises and stops the run if the whole drive is gone
+            left_for_later.append(isinstance(e, OSError))
             log(tr('[ERROR] {bname}: {e}', bname=bname, e=e))
             records.append({'src': bname, 'dst': '', 'status': 'error', 'notes': [tr('read error: {e}', e=e)],
                             'in_library': False, 'outside_library': False})
@@ -1364,6 +1426,10 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
 
         audio_md5 = hashlib.md5(info['audio']).hexdigest()
         old_size = len(info['raw'])
+        if skip_processed and not number and any(
+                e.get('audio_md5') == audio_md5 for e in processed_by_name.get((bname.lower(), old_size), [])):
+            skip_as_processed(bname)  # the folder was moved after that run
+            return
         in_roots = fs.is_under_any_root(old_abs, library_roots)
         in_library = library.is_in_library(old_abs)
         outside_library = bool(library.name) and not in_roots
@@ -1432,7 +1498,14 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         cand = None
         if need_online and resolver is not None:
             try:
-                cand = resolver.lookup(artist, title, info['duration'], album if not album_junk else '')
+                query = (artist, title, info['duration'], album if not album_junk else '')
+                if query not in resolver.lookup_cache:  # a postponed conflict asks twice
+                    resolver.lookup_cache = {query: resolver.lookup(*query)}
+                cand = resolver.lookup_cache[query]
+                if cand is None and resolver.offline:
+                    resolver.lookup_cache.clear()
+                    notes.append(tr('online lookup skipped: no connection'))
+                    needs_check = True
             except Exception as e:
                 notes.append(tr('online lookup failed: {e}', e=e))
                 needs_check = True
@@ -1532,8 +1605,8 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         conflict_action = ''
         if idx in settled_merges:  # the losing file was deleted just before the interruption
             conflict_action = 'merged_current'
-            notes.append(tr('merge: kept the current file, the existing one was deleted '
-                            '(backup available)'))
+            notes.append(tr('merge: kept the current file, the existing one was '
+                            'deleted'))
         final_name = None
         occupied_path = os.path.join(dir_path, want_name)
         same_name = os.path.normcase(want_name) == os.path.normcase(bname)
@@ -1567,6 +1640,9 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                        bname=bname, want_name=want_name, kept=kept))
             elif preview or conflict_resolver is None:
                 decision = {'action': 'keep_both'}
+            elif not last_pass:
+                reserved_dir.add(os.path.normcase(bname))
+                raise _Postponed()
             else:
                 try:
                     decision = conflict_resolver(ctx)
@@ -1577,8 +1653,10 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                 decision = {'action': 'keep_both'}
             action = decision.get('action', 'keep_both')
 
-            if action == 'skip':
-                note = tr('name conflict: skipped by the user')
+            if action in ('skip', 'defer'):
+                note = (tr('name conflict: skipped by the user') if action == 'skip' else
+                        tr('name conflict: left for later'))
+                left_for_later.append(action == 'defer')
                 log(tr('[SKIP] {bname} -> {want_name}: {note}', bname=bname, want_name=want_name, note=note))
                 records.append({'src': bname, 'dst': '', 'status': 'check', 'notes': [note],
                                 'conflict_text': ctx_text, 'in_library': in_library,
@@ -1599,10 +1677,11 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                              'status': 'merged', 'in_library': in_library,
                              'outside_library': outside_library, 'path_changed': False,
                              'cue_preference': bool(automatic_winner),
+                             'confirmed': not automatic_winner,
                              'notes': [tr('merge: kept existing file B')]}
                     record = {'src': bname, 'dst': os.path.basename(existing_path), 'status': 'merged',
                               'notes': [tr('merge: kept file B ({basename}); file A was '
-                                           'deleted after a backup',
+                                           'deleted',
                                            basename=os.path.basename(existing_path))],
                               'conflict_text': ctx_text, 'in_library': in_library,
                               'outside_library': outside_library}
@@ -1611,6 +1690,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                     except Exception as e:
                         if fs.is_fatal_disk_error(e):
                             raise
+                        left_for_later.append(isinstance(e, OSError))
                         note = tr('could not delete the losing file: {e}', e=e)
                         log(tr('[ERROR] {bname}: {note}', bname=bname, note=note))
                         records.append({'src': bname, 'dst': '', 'status': 'error', 'notes': [note],
@@ -1618,7 +1698,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                         reserved_dir.add(os.path.normcase(bname))
                         return
                     log(tr('[MERGE] {bname}: kept existing file {basename}; the current file was '
-                           'deleted (backup available)',
+                           'deleted',
                            bname=bname, basename=os.path.basename(existing_path)))
                     records.append(record)
                     reserved.get(dkey, set()).discard(os.path.normcase(bname))
@@ -1639,27 +1719,28 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                              'status': 'merged', 'in_library': bool(ctx['existing'].get('in_db')),
                              'outside_library': False, 'path_changed': False,
                              'cue_preference': bool(automatic_winner),
+                             'confirmed': not automatic_winner,
                              'notes': [tr('merge: kept current file A')]}
                     try:
                         delete_loser(idx, loser_path, entry, None)
                     except Exception as e:
                         if fs.is_fatal_disk_error(e):
                             raise
+                        left_for_later.append(isinstance(e, OSError))
                         note = tr('could not delete the existing file during the merge: {e}', e=e)
                         log(tr('[ERROR] {bname}: {note}', bname=bname, note=note))
                         records.append({'src': bname, 'dst': '', 'status': 'error', 'notes': [note],
                                         'in_library': in_library, 'outside_library': outside_library})
                         reserved_dir.add(os.path.normcase(bname))
                         return
-                    log(tr('[MERGE] {bname}: existing file {basename} was deleted (backup '
-                           'available); the current file will be named {want_name}',
+                    log(tr('[MERGE] {bname}: existing file {basename} was deleted; the current file will be named {want_name}',
                            bname=bname, basename=os.path.basename(existing_path), want_name=want_name))
                     removed_paths.add(fs.norm_key(existing_path))
                     removed_now.append(existing_path)
                     current_to_orig.pop(fs.norm_key(existing_path), None)
                     conflict_action = 'merged_current'
-                    notes.append(tr('merge: kept the current file, the existing one was deleted '
-                                    '(backup available)'))
+                    notes.append(tr('merge: kept the current file, the existing one was '
+                                    'deleted'))
                     final_name = want_name
                     reserved_dir.add(os.path.normcase(final_name))
 
@@ -1701,8 +1782,6 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                'track': new_track, 'in_library': in_library, 'outside_library': outside_library,
                'action': conflict_action}
         if not preview:
-            if backup_files:
-                copy_original(old_abs, dir_path, bname)
             fs.require_space(dir_path, len(new_bytes))
             entry = {'action': 'rename', 'old_path': fs.to_db_path(old_abs), 'new_path': fs.to_db_path(dst),
                      'old_basename': bname, 'new_basename': final_name, 'audio_md5': audio_md5,
@@ -1710,14 +1789,14 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                      'in_library': in_library, 'outside_library': outside_library,
                      'path_changed': os.path.abspath(dst) != os.path.abspath(old_abs),
                      'conflict': conflict_action, 'notes': notes}
-            tmp = old_abs + '.tmp'
+            tmp = fs.temp_path_beside(old_abs)
             session.write_intent({'index': idx, 'kind': 'rename', 'old': old_abs, 'new': dst, 'tmp': tmp,
                                   'content_md5': hashlib.md5(new_bytes).hexdigest(),
                                   'entry': entry, 'record': rec})
             wal_write_pending(entry)
             fs.write_file_atomic(old_abs, new_bytes, tmp)
             if os.path.abspath(dst) != os.path.abspath(old_abs):
-                os.rename(old_abs, dst)
+                fs.rename_file(old_abs, dst)
             remember_rename(old_abs, dst)
             log_write(entry)
         records.append(rec)
@@ -1738,27 +1817,42 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                    done=len(session.done), total=n))
             if session.intent:
                 settle_intent()
-        for idx, path in enumerate(files, 1):
+        queue = [(idx, path, not conflicts_last) for idx, path in enumerate(files, 1)
+                 if session is None or idx not in session.done]
+        finished = n - len(queue)
+        while queue:
+            idx, path, last_pass = queue.pop(0)
             if progress:
-                progress(idx - 1, n)
-            if session is not None and idx in session.done:
-                continue
+                progress(finished, n)
+            if observer:
+                observer(dict(_count(records), file=path, done=finished, total=n))
             if should_stop():
                 raise RunInterrupted(tr('Stopped. The run can be continued later from the same file.'))
+            if not preview:
+                library.check_still_ready()
             first = len(records)
+            left_for_later.clear()
             try:
-                process_one(idx, path)
+                process_one(idx, path, last_pass)
+            except _Postponed:
+                log(tr('[CONFLICT] {bname}: the question is left for the end of the run',
+                       bname=os.path.basename(path)))
+                queue.append((idx, path, True))
+                continue
             except Exception as ex:
                 if fs.is_fatal_disk_error(ex):
                     raise
                 # one locked or damaged file must not stop the whole run
+                left_for_later.append(isinstance(ex, OSError))
                 bname = os.path.basename(path)
                 log(tr('[ERROR] {bname}: {e}', bname=bname, e=ex))
                 records[first:] = [{'src': bname, 'dst': '', 'status': 'error', 'notes': [str(ex)],
                                     'in_library': False, 'outside_library': False}]
                 reserved.setdefault(os.path.normcase(os.path.dirname(path)), set()).add(os.path.normcase(bname))
+            finished += 1
             if session is not None:
-                session.write_done(idx, records[first:], renamed=renamed_now, removed=removed_now)
+                session.write_done(idx, records[first:], renamed=renamed_now, removed=removed_now,
+                                   retry=any(left_for_later))
             renamed_now.clear()
             removed_now.clear()
         if session is not None and keep_session:
@@ -1774,20 +1868,19 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
 
     if progress:
         progress(n, n)
-    updated = sum(1 for r in records if r['status'] == 'updated')
-    check = sum(1 for r in records if r['status'] == 'check')
-    skipped = sum(1 for r in records if r['status'] == 'skipped')
-    errors = sum(1 for r in records if r['status'] == 'error')
-    merged = sum(1 for r in records if r['status'] == 'merged' or r.get('action') == 'merged_current')
-    summary = {'folder': folder, 'total': n, 'updated': updated, 'skipped': skipped, 'check': check,
-               'errors': errors, 'merged': merged, 'backup': backup_root, 'report': report_path,
-               'backup_files': backup_files, 'records': records}
+    later = len(session.left_for_later) if session is not None else 0
+    summary = dict(_count(records), folder=folder, total=n, later=later, report_dir=report_dir,
+                   report=report_path, records=records)
+    updated, check, skipped = summary['updated'], summary['check'], summary['skipped']
+    errors, merged = summary['errors'], summary['merged']
     log('—' * 40)
     log(tr('Total: processed {updated}, already standard {skipped}, need review {check}, merged '
            '{merged}, errors {errors}',
            updated=updated, skipped=skipped, check=check, merged=merged, errors=errors))
-    if backup_root:
-        log(tr('Report and log: {backup_root}', backup_root=backup_root))
+    if later:
+        log(tr('Left for later: {later}. Continue the run to process these files again.', later=later))
+    if report_dir:
+        log(tr('Report: {report}', report=report_path))
     if report_path:
         try:
             lines = [tr('Standardize names: report {time}', time=time.strftime('%d.%m.%Y %H:%M:%S')),
@@ -1795,7 +1888,7 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
                      tr('Processed: {updated}; already standard: {skipped}; need review: {check}; '
                         'merged: {merged}; errors: {errors}',
                         updated=updated, skipped=skipped, check=check, merged=merged, errors=errors),
-                     tr('Report and log: {backup_root}', backup_root=backup_root), '']
+                     '']
             check_recs = [r for r in records if r['status'] == 'check']
             lines.append(tr('=== NEED REVIEW ==='))
             if check_recs:
@@ -1826,5 +1919,5 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
         if keep_session:
             summary['session'] = session
         else:
-            session.discard()
+            session.finish()
     return summary

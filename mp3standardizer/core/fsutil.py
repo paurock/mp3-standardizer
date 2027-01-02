@@ -64,19 +64,48 @@ def write_file_atomic(path, data, tmp):
         raise
 
 
-def copy_file_safe(src, dst):
-    """Copy a file so that `dst` never exists half-written."""
-    require_space(os.path.dirname(dst), os.path.getsize(src))
-    part = dst + '.part'
-    try:
-        shutil.copy2(src, part)
-        with open(part, 'rb+') as f:
-            fsync_file(f)
-        os.replace(part, dst)
-    except BaseException:
-        remove_quietly(part)
-        raise
-    return dst
+TMP_PREFIX = '.mp3std_tmp_'
+
+
+def temp_path_beside(path):
+    """Temporary file name in the same folder: no other drive is ever filled."""
+    return os.path.join(os.path.dirname(path), f'{TMP_PREFIX}{os.getpid()}_{os.urandom(4).hex()}')
+
+
+def rename_file(src, dst):
+    """Rename without replacing another file. Changing only the case of a name is allowed."""
+    if os.path.exists(dst) and not os.path.samefile(src, dst):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
+    os.rename(src, dst)
+
+
+class FileLock:
+    """Lock between processes. The OS releases it even if the process is killed."""
+
+    def __init__(self, path):
+        self.path = path
+        self.stream = None
+
+    def acquire(self):
+        stream = open(self.path, 'a+b')
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            stream.close()
+            return False
+        self.stream = stream
+        return True
+
+    def release(self):
+        if self.stream is not None:
+            self.stream.close()
+            self.stream = None
 
 
 def norm_key(path):

@@ -134,7 +134,7 @@ def cmd_check_updates(args):
 
 
 def aggregate_std(summaries):
-    keys = ('total', 'updated', 'skipped', 'check', 'errors', 'merged')
+    keys = ('total', 'updated', 'skipped', 'check', 'errors', 'merged', 'later')
     total = {k: sum(int(s.get(k, 0) or 0) for s in summaries) for k in keys}
     total['folders'] = len(summaries)
     total['runs'] = [{k: v for k, v in s.items() if k != 'records'} for s in summaries]
@@ -158,7 +158,7 @@ def cmd_standardize(args, library_factory=NullLibrary):
     resolver = conflict_resolver(args.on_conflict)
     kwargs = dict(recursive=args.recursive, number=args.number, online=not args.no_online,
                   preview=args.preview, log=log_fn(args.json), conflict_resolver=resolver,
-                  prefer_cued=getattr(args, 'prefer_cued', False), backup_files=args.backup,
+                  prefer_cued=getattr(args, 'prefer_cued', False), skip_processed=not args.reprocess,
                   session_meta={'kind': 'standardize', 'on_conflict': args.on_conflict})
     summaries = []
     try:
@@ -176,6 +176,16 @@ def cmd_standardize(args, library_factory=NullLibrary):
     except SystemExit as ex:
         return report_stop(ex)
     return print_std_result(args, aggregate_std(summaries))
+
+
+def format_instance(info):
+    """Line of `doctor` about the open window."""
+    if not info['running']:
+        return tr('Open window:      none')
+    if not info['responding']:
+        return tr('Open window:      process {pid}, does not respond', pid=info['pid'])
+    return tr('Open window:      process {pid}, {window}, {state}', pid=info['pid'], window=info['window'],
+              state=tr('processing files') if info['processing'] else tr('idle'))
 
 
 def report_stop(ex):
@@ -196,6 +206,8 @@ def print_std_result(args, total):
                  'merged {merged}, errors {errors}',
                  updated=total['updated'], skipped=total['skipped'], check=total['check'],
                  merged=total['merged'], errors=total['errors']))
+        if total.get('later'):
+            print(tr('Left for later: {later}. Continue the run to process these files again.', later=total['later']))
         if getattr(args, 'preview', False):
             print(tr('This was a preview: files and tags were not changed.'))
     return std_exit_code(total)
@@ -219,11 +231,15 @@ def cmd_resume(args, library_factory=NullLibrary, resume_pipeline=None):
         if args.discard and sessions:
             if not confirm(tr('Forget these runs? Files that are already renamed stay renamed.'), args.yes):
                 return EXIT_USAGE
-            for session in sessions:
-                session.discard()
+            if not all([session.discard() for session in sessions]):
+                print(tr('A run is being continued in another window, so it was kept.'), file=sys.stderr)
+                return EXIT_ERROR
         return EXIT_OK
     if not sessions:
-        print(tr('There are no interrupted runs.'), file=sys.stderr if args.json else sys.stdout)
+        if args.json:
+            print_json({'resumed': False})
+        else:
+            print(tr('There are no interrupted runs.'))
         return EXIT_OK
     session = sessions[0]
     resolver = conflict_resolver(session.meta.get('on_conflict') or 'keep-both')
@@ -267,8 +283,8 @@ def add_standardize_options(parser):
                         help=tr('do not look up album/year/cover in Deezer and iTunes'))
     parser.add_argument('--preview', action='store_true',
                         help=tr('only show what would be done, change nothing'))
-    parser.add_argument('--backup', action='store_true',
-                        help=tr('copy every original to the backup folder before changing it'))
+    parser.add_argument('--reprocess', action='store_true',
+                        help=tr('process again the files that an earlier run has finished'))
     parser.add_argument('--on-conflict', choices=('keep-both', 'skip'), default='keep-both',
                         help=tr('what to do on a name conflict (default: keep both files)'))
     add_json_option(parser)
@@ -285,7 +301,7 @@ def add_resume_command(subparsers, func):
 
 def finish_parser(subparsers):
     # --no-update-check and --lang are accepted both before and after the command
-    for parser in subparsers.choices.values():
+    for parser in {id(p): p for p in subparsers.choices.values()}.values():  # an alias repeats its parser
         parser.add_argument('--no-update-check', action='store_true', default=argparse.SUPPRESS,
                             help=tr('turn off the automatic update check at startup'))
         parser.add_argument('--lang', default=argparse.SUPPRESS, metavar='CODE', help=argparse.SUPPRESS)

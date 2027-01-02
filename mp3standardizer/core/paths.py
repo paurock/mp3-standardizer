@@ -2,7 +2,7 @@
 """Cross-platform paths and system checks.
 
 Everything that depends on the OS lives here:
-  * where the Mixxx database, the rename log, settings and backups are;
+  * where the Mixxx database, the rename log, settings and reports are;
   * whether Mixxx is running;
   * the time a file was added (for numbering tracks).
 
@@ -10,10 +10,10 @@ Windows-specific interface code (theme registry, DWM, native file dialog)
 lives in mp3standardizer.ui and is not part of the core.
 
 Environment variables that override the paths:
-  * MP3STANDARDIZER_DATA_DIR - application data folder (settings, log, file backups);
+  * MP3STANDARDIZER_DATA_DIR - application data folder (settings, log, reports);
   * MIXXX_DB_PATH            - path to the Mixxx database (mixxxdb.sqlite);
   * MP3STANDARDIZER_LOG      - path to the rename log (rename_log.jsonl);
-  * MIXXX_BACKUP_DIR         - folder for Mixxx database backups;
+  * MIXXX_BACKUP_DIR         - if set, the Mixxx database is copied here before each update;
   * MIXXX_OLD_DUPES_DIR      - folder for old duplicate files.
 """
 import os
@@ -39,7 +39,7 @@ def _env_path(name):
 
 
 def app_data_dir():
-    """Application data folder (settings, rename log, file backups).
+    """Application data folder (settings, rename log, reports).
 
     The folder name is MP3Standardizer for the full program and MP3Renamer for
     the standalone one, so the two never share settings or logs.
@@ -73,9 +73,9 @@ def default_rename_log():
     return os.path.join(app_data_dir(), 'rename_log.jsonl')
 
 
-def backup_base_dir():
-    """Folder where the standardizer creates backups and run reports."""
-    return os.path.join(app_data_dir(), 'backup')
+def reports_dir():
+    """Folder with the run reports."""
+    return os.path.join(app_data_dir(), 'reports')
 
 
 # --------------------------------------------------------------------------- Mixxx database
@@ -131,18 +131,15 @@ def _xdg_desktop_dir():
 
 
 def desktop_dir():
-    """Desktop folder (for database backups and old duplicates)."""
+    """Desktop folder (for old duplicates)."""
     if PLATFORM in ('win32', 'darwin'):
         return os.path.join(_home(), 'Desktop')
     return _xdg_desktop_dir()
 
 
 def default_db_backup_dir():
-    """Mixxx database backup folder. Default: desktop/MixxxDB_backup."""
-    env = _env_path('MIXXX_BACKUP_DIR')
-    if env:
-        return env
-    return os.path.join(desktop_dir(), 'MixxxDB_backup')
+    """Folder for copies of the Mixxx database, or '' (the default): no copies are made."""
+    return _env_path('MIXXX_BACKUP_DIR') or ''
 
 
 def default_old_dupes_dir():

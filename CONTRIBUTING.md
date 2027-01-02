@@ -22,8 +22,8 @@ Open an issue with the program name and version (`--version`), the Python versio
 ## Architecture
 
 - `mp3standardizer/core/`: the core, standard library only, no Tkinter.
-  - Shared by both programs: `standardize`, `session` (journal for resuming), `fsutil`, `library`, `files`, `paths`, `settings`, `product`, `selfupdate`.
-  - MP3 Standardizer only: `mixxx`, `updater`, `pipeline`.
+  - Shared by both programs: `standardize`, `session` (journal for resuming), `instance` (one window, one writer), `fsutil`, `library`, `files`, `paths`, `settings`, `product`, `selfupdate`.
+  - MP3 Standardizer only: `mixxx`, `updater`, `heal`, `pipeline`.
 - `mp3standardizer/cli_common.py`: command-line code shared by both programs; `cli.py` is `mp3std`.
 - `mp3standardizer/renamer/`: entry points of MP3 Renamer. **It must not import the Mixxx modules, directly or indirectly.** `tests/test_renamer.py` checks this, and the build excludes them.
 - `mp3standardizer/ui/`: Tkinter windows.
@@ -33,6 +33,10 @@ Open an issue with the program name and version (`--version`), the Python versio
 Fix standardization in `core/standardize.py` and both programs get the fix. The core learns about a DJ library only through the interface in `core/library.py`.
 
 Before changing a file, `process_folder` writes an intent to the session journal. When you add a step that changes files, add it to the intent and to `settle_intent()`. `tests/test_resume.py` kills the process at every step and compares the result with an uninterrupted run.
+
+Code that changes files, the log or the database runs inside `core.instance.work_lock()`. Every window starts through `ui/single_instance.py`, and questions are shown with `ui/dialogs.py`, not `tkinter.messagebox`: otherwise a minimized window waits for an answer nobody can see.
+
+Do not add copies of user files. The database is changed only inside the transaction of `updater.apply_plan()`.
 
 The scripts in the repository root (`standardize_names.py`, `mixxx_path_updater.py`, `mp3_pipeline.py`, `mixxx_lib.py`, `ui_theme.py`) are kept for compatibility.
 

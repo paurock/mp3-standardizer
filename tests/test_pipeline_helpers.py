@@ -60,7 +60,7 @@ class PayloadTests(unittest.TestCase):
             {'std': {'errors': 0, 'check': 0}, 'do_db': True, 'db_result': {'integrity': 'ok'}}), 0)
 
     def test_summary_text(self):
-        payload = {'std': {'updated': 2, 'skipped': 1, 'check': 0, 'errors': 0, 'backup': 'B'},
+        payload = {'std': {'updated': 2, 'skipped': 1, 'check': 0, 'errors': 0, 'report': 'B'},
                    'do_db': False}
         text = pipe.format_payload_summary(payload)
         self.assertIn('processed 2', text)

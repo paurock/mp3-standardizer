@@ -49,7 +49,7 @@ def collect_selected_mp3s(paths):
 
 
 def common_folder(paths):
-    """Common folder of the chosen files (for the backup name and the report)."""
+    """Common folder of the chosen files (for the report)."""
     values = [str(path) for path in paths or []]
     if not values:
         return ''

@@ -7,11 +7,13 @@ This module holds only the interface and calls the core from a worker thread.
 import os
 import queue
 import threading
+import time
 import traceback
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
 from .. import __version__
+from ..core import heal
 from ..core import mixxx as mx
 from ..core import updater as up
 from ..core.pipeline import (collect_folder_mp3s, collect_selected_mp3s, common_folder,
@@ -19,10 +21,12 @@ from ..core.pipeline import (collect_folder_mp3s, collect_selected_mp3s, common_
 from ..core.settings import load_settings, save_settings
 from ..core.session import RunInterrupted, unfinished_sessions
 from ..i18n import N_, tr
-from . import file_picker, theme
+from . import dialogs as messagebox
+from . import file_picker, single_instance, theme
 from .conflict_dialog import show_conflict_dialog
+from .heal_dialog import HealDialog
 from .language import LanguageSelector
-from .resume import ask_to_resume, ask_to_stop
+from .resume import ask_to_stop
 from .update_dialog import maybe_show_update
 
 STEPS = (N_('Select tracks'), N_('Track list'), N_('Mixxx database'), N_('Done'))
@@ -39,7 +43,7 @@ class PipelineApp:
         self.q = queue.Queue()
         self.prefer_cued_var = tk.BooleanVar(
             value=bool(self.settings.get('prefer_cued_conflict', False)))
-        self.backup_var = tk.BooleanVar(value=bool(self.settings.get('backup_originals', False)))
+        self.skip_var = tk.BooleanVar(value=True)
         self.recursive_var = tk.BooleanVar(value=False)
         self.number_var = tk.BooleanVar(value=False)
         self.online_var = tk.BooleanVar(value=True)
@@ -132,10 +136,22 @@ class PipelineApp:
                     'you do not need.'),
             wraplength=940, justify='left').pack(anchor='w', pady=(6, 12))
 
+        self.banner = ttk.LabelFrame(f, text=tr('Attention'), padding=10)
+        self.banner_var = tk.StringVar(value='')
+        ttk.Label(self.banner, textvariable=self.banner_var, style='Bold.TLabel', wraplength=900,
+                  justify='left').pack(anchor='w', pady=(0, 8))
+        self.banner_continue = ttk.Button(self.banner, text=tr('Continue'), style='Accent.TButton',
+                                          command=self._continue_run)
+        self.banner_heal = ttk.Button(self.banner, text=tr('Check and heal'), command=self.open_heal)
+        self.banner_forget = ttk.Button(self.banner, text=tr('Start over'), command=self._forget_run)
+
         row = ttk.Frame(f)
         row.pack(anchor='w', pady=(0, 12))
+        self.source_row = row
         ttk.Button(row, text=tr('Choose files or folder…'), style='Accent.TButton',
                    command=self._pick_source).pack(side='left')
+        ttk.Button(row, text=tr('Check and heal an interrupted process'),
+                   command=self.open_heal).pack(side='left', padx=(10, 0))
 
         self.source_var = tk.StringVar(value=tr('No source selected'))
         ttk.Label(f, textvariable=self.source_var, wraplength=940, justify='left').pack(anchor='w')
@@ -155,12 +171,11 @@ class PipelineApp:
             opts, text=tr('Look up album / year / genre / cover in Deezer and iTunes'),
             variable=self.online_var).grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Checkbutton(
-            opts, text=tr('On a conflict, automatically keep the file that has Mixxx cues'),
+            opts, text=tr('On a conflict, automatically keep the file that has Mixxx cues (the other one is deleted for good)'),
             variable=self.prefer_cued_var, command=self._save_preferences
         ).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Checkbutton(
-            opts, text=tr('Copy the originals to the backup folder before changing them'),
-            variable=self.backup_var, command=self._save_preferences
+            opts, text=tr('Skip files that an earlier run has already processed'), variable=self.skip_var
         ).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Label(
             opts, style='Muted.TLabel', wraplength=900, justify='left',
@@ -224,16 +239,14 @@ class PipelineApp:
             variable=self.db_var, command=self._on_db_toggle)
         self.db_chk.pack(anchor='w', pady=(0, 10))
 
-        info = ttk.LabelFrame(f, text=tr('Mixxx database and backup'), padding=10)
+        info = ttk.LabelFrame(f, text=tr('Mixxx database'), padding=10)
         info.pack(fill='x', anchor='w')
         info.columnconfigure(1, weight=1)
         self.db_path_var = tk.StringVar(value=mx.default_mixxx_db())
         self.log_path_var = tk.StringVar(value=mx.default_rename_log())
-        self.backup_preview_var = tk.StringVar(value='')
         rows = [
             (tr('Mixxx database:'), self.db_path_var),
             (tr('Rename log:'), self.log_path_var),
-            (tr('Database backup on changes:'), self.backup_preview_var),
         ]
         for r, (label, var) in enumerate(rows):
             ttk.Label(info, text=label).grid(row=r, column=0, sticky='nw', padx=(0, 10), pady=2)
@@ -241,10 +254,10 @@ class PipelineApp:
                 row=r, column=1, sticky='w', pady=2)
         ttk.Label(
             info, style='Muted.TLabel', wraplength=860, justify='left',
-            text=tr('A backup is created automatically before the database changes; existing '
-                    'backups are never overwritten. All log changes that have not been applied yet '
-                    'are applied, including this run. An integrity check follows the update.')).grid(
-            row=3, column=0, columnspan=2, sticky='w', pady=(8, 0))
+            text=tr('Mixxx must be closed. All log changes that have not been applied yet are applied, '
+                    'including earlier runs. They are written at once and checked; on any problem the '
+                    'database stays as it was. No copy of the database is made.')).grid(
+            row=2, column=0, columnspan=2, sticky='w', pady=(8, 0))
 
         self.mixxx_status_lbl = ttk.Label(f, text='', style='Bold.TLabel', anchor='w', justify='left')
         self.mixxx_status_lbl.pack(anchor='w', pady=(12, 0))
@@ -271,15 +284,23 @@ class PipelineApp:
         self.prog.pack(fill='x', pady=(0, 6))
         self.stage_var = tk.StringVar(value='')
         ttk.Label(self.run_frame, textvariable=self.stage_var).pack(anchor='w')
+        self.counts_var = tk.StringVar(value='')
+        ttk.Label(self.run_frame, textvariable=self.counts_var, style='Bold.TLabel').pack(anchor='w', pady=(4, 0))
         self.run_hint_var = tk.StringVar(value='')
         ttk.Label(
             self.run_frame, textvariable=self.run_hint_var, style='Muted.TLabel',
             wraplength=900, justify='left').pack(anchor='w', pady=(4, 0))
+        self.stop_btn = ttk.Button(self.run_frame, text=tr('Stop after the current file'), command=self._stop_run)
+        self.stop_btn.pack(anchor='w', pady=(10, 0))
         self.run_frame.pack(fill='x', padx=24, pady=(0, 10))
 
+        tools = ttk.Frame(f)
+        tools.pack()
+        self.heal_btn = ttk.Button(tools, text=tr('Check and heal'), command=self.open_heal)
+        self.heal_btn.pack(side='right', padx=(8, 0))
         self.details_btn = ttk.Button(
-            f, text=tr('Show details ▸'), command=self._toggle_details, state='disabled')
-        self.details_btn.pack()
+            tools, text=tr('Show details ▸'), command=self._toggle_details, state='disabled')
+        self.details_btn.pack(side='left')
 
         self.details_frame = ttk.Frame(f)
         self.details_frame.rowconfigure(0, weight=1)
@@ -323,6 +344,7 @@ class PipelineApp:
         step = self.current_step
         for b in (self.back_btn, self.next_btn, self.close_btn):
             b.pack_forget()
+        self.heal_btn.configure(state='disabled' if self.running else 'normal')
         if step == 4:
             self.close_btn.pack(side='right')
             self.next_btn.pack(side='right', padx=(0, 8))
@@ -330,6 +352,7 @@ class PipelineApp:
         else:
             self.next_btn.pack(side='right')
             self.next_btn.configure(command=self._go_next)
+            self.back_btn.configure(text=tr('Back'), command=self._go_back)
             if step > 1:
                 self.back_btn.pack(side='left')
         if self.running:
@@ -348,7 +371,10 @@ class PipelineApp:
                 state='normal')
         elif step == 4:
             if self.resumable:
-                self.next_btn.configure(text=tr('Continue the run'), state='normal', command=self._continue_run)
+                self.next_btn.configure(text=tr('Continue from where it stopped'), state='normal',
+                                        command=self._continue_run)
+                self.back_btn.pack(side='left')
+                self.back_btn.configure(text=tr('Start over'), state='normal', command=self._forget_run)
             else:
                 self.next_btn.configure(text=tr('Start over'), state='normal', command=self._restart)
             self.close_btn.configure(state='normal')
@@ -377,10 +403,65 @@ class PipelineApp:
         elif self.current_step == 3:
             self._start_run()
 
+    # ---- interrupted runs ----
+
+    def check_state(self):
+        """Look for an unfinished run at once and for other damage in the background."""
+        self._refresh_banner()
+
+        def worker():
+            try:
+                self.q.put(('needs_heal', heal.quick_check()))
+            except Exception:
+                pass  # only a hint: the full check is always available
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _refresh_banner(self, needs_heal=False):
+        sessions = unfinished_sessions()
+        for widget in (self.banner, self.banner_continue, self.banner_heal, self.banner_forget):
+            widget.pack_forget()
+        if not sessions and not needs_heal:
+            return
+        if sessions:
+            self.banner_var.set(tr('An unfinished run was found: {run}', run=sessions[0].describe()))
+            self.banner_continue.pack(side='left', padx=(0, 8))
+        else:
+            self.banner_var.set(tr('The Mixxx database does not match the files: some changes were not applied.'))
+        self.banner_heal.pack(side='left', padx=(0, 8))
+        if sessions:
+            self.banner_forget.pack(side='left')
+        self.banner.pack(fill='x', anchor='w', pady=(0, 12), before=self.source_row)
+
     def _continue_run(self):
         sessions = unfinished_sessions()
         if sessions and not self.running:
-            self._run(sessions[0].files, sessions[0].folder, session=sessions[0])
+            self.continue_session(sessions[0])
+
+    def continue_session(self, session):
+        self._run(session.files, session.folder, session=session)
+
+    def _forget_run(self):
+        """Start over: the only way to lose the saved progress, so always ask."""
+        sessions = unfinished_sessions()
+        if self.running:
+            return
+        if sessions:
+            if not messagebox.askyesno(
+                    tr('Start over'),
+                    tr('The saved progress of this run will be forgotten:\n{run}\n\nFiles that are already '
+                       'renamed stay renamed. Continue?', run=sessions[0].describe()), parent=self.root):
+                return
+            sessions[0].discard()
+        self._restart()
+
+    def open_heal(self):
+        if not self.running:
+            HealDialog(self.root, on_continue=self.continue_session, on_close=self._refresh_banner)
+
+    def _stop_run(self):
+        self.stop_event.set()
+        self.stop_btn.configure(state='disabled')
+        self.final_msg_var.set(tr('Stopping after the current file…'))
 
     def _restart(self):
         if self.running:
@@ -403,12 +484,13 @@ class PipelineApp:
         self.details_btn.configure(text=tr('Show details ▸'), state='disabled')
         self.final_title_lbl.configure(style='FinalTitle.TLabel')
         self._reset_log()
+        self.resumable = False
+        self._refresh_banner()
         self._show_step(1)
 
     def _save_preferences(self):
         self.settings = load_settings()  # the language may have been saved meanwhile
         self.settings['prefer_cued_conflict'] = bool(self.prefer_cued_var.get())
-        self.settings['backup_originals'] = bool(self.backup_var.get())
         save_settings(self.settings)
 
     def _on_close(self):
@@ -438,10 +520,21 @@ class PipelineApp:
             self.settings['last_folder'] = path
             save_settings(self.settings)
 
+    def open_path(self, path):
+        """Take a folder or an MP3 file given at launch."""
+        if self.running or self.closed or not os.path.exists(path):
+            return
+        if self.current_step != 1:
+            self._show_step(1)
+        self._take_source('folder', path) if os.path.isdir(path) else self._take_source('files', [path])
+
     def _pick_source(self):
         kind, value = file_picker.pick_files_or_folder(
             self.root, self._start_dir(),
             tr('Choose MP3 files or a folder (“Select” without files takes the open folder)'))
+        self._take_source(kind, value)
+
+    def _take_source(self, kind, value):
         if kind == 'files':
             files = collect_selected_mp3s(value)
             if not files:
@@ -577,12 +670,6 @@ class PipelineApp:
     def _refresh_db_info(self):
         self.db_path_var.set(mx.default_mixxx_db())
         self.log_path_var.set(mx.default_rename_log())
-        try:
-            backup_file, _ = up.backup_path_for(None)
-        except Exception:
-            backup_file = ''
-        self.backup_preview_var.set(backup_file or tr('will be created automatically before any '
-                                                      'changes'))
 
     def _refresh_mixxx_status(self):
         if not hasattr(self, 'mixxx_status_lbl'):
@@ -635,17 +722,9 @@ class PipelineApp:
             return
 
         do_db = bool(self.db_var.get())
-        planned_ts = None
         if do_db:
-            try:
-                backup_file, planned_ts = up.backup_path_for(None)
-            except Exception:
-                backup_file = ''
             msg = (tr('Tracks to process: {files_count}.\nAfter standardization the Mixxx database '
-                      'will be updated.\n\n',
-                      files_count=len(files))
-                   + (tr('A backup will be created before the database changes:\n{backup_file}\n\n',
-                         backup_file=backup_file) if backup_file else '')
+                      'will be updated.\n\n', files_count=len(files))
                    + tr('Mixxx must be closed. Continue?'))
             if not messagebox.askyesno(tr('Standardization and database update'), msg, parent=self.root):
                 return
@@ -653,14 +732,8 @@ class PipelineApp:
         folder = self.source_folder or common_folder(files)
         self._save_preferences()
         self._run(files, folder, do_db=do_db, number=bool(self.number_var.get()),
-                  online=bool(self.online_var.get()), plan_ts=planned_ts,
-                  prefer_cued=bool(self.prefer_cued_var.get()),
-                  backup_files=bool(self.backup_var.get()))
-
-    def resume_if_interrupted(self):
-        session = ask_to_resume(self.root)
-        if session is not None:
-            self._run(session.files, session.folder, session=session)
+                  online=bool(self.online_var.get()), skip_processed=bool(self.skip_var.get()),
+                  prefer_cued=bool(self.prefer_cued_var.get()))
 
     def _run(self, files, folder, **options):
         """Run the pipeline in a worker thread and show its progress."""
@@ -680,6 +753,9 @@ class PipelineApp:
         self.prog.configure(mode='determinate', maximum=max(n_files, 1), value=0)
         self.stage_var.set(tr('Standardizing names…'))
         self.run_hint_var.set('')
+        self.counts_var.set('')
+        self.stop_btn.configure(state='normal')
+        self.run_started = None  # (time, files done) at the first report: for the time estimate
         self.details_btn.configure(state='disabled', text=tr('Show details ▸'))
         self.details_frame.pack_forget()
         self.details_visible = False
@@ -705,7 +781,8 @@ class PipelineApp:
             try:
                 payload = run_pipeline(
                     files, folder, log=log_cb, progress=prog_cb, conflict_resolver=resolve_conflict,
-                    stage=stage_cb, should_stop=self.stop_event.is_set, **options)
+                    stage=stage_cb, should_stop=self.stop_event.is_set, conflicts_last=True,
+                    observer=lambda state: self.q.put(('file', state)), **options)
                 self.q.put(('done', payload))
             except RunInterrupted as ex:
                 self.q.put(('run_interrupted', str(ex)))
@@ -717,6 +794,22 @@ class PipelineApp:
                 self.q.put(('run_error', msg))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _show_progress(self, state):
+        now = time.monotonic()
+        if self.run_started is None:
+            self.run_started = (now, state['done'])
+        text = tr('Processed {updated} / already standard {skipped} / need review {check} / merged {merged} / '
+                  'errors {errors}', **{k: state[k] for k in ('updated', 'skipped', 'check', 'merged', 'errors')})
+        elapsed, done = now - self.run_started[0], state['done'] - self.run_started[1]
+        if done >= 5 and elapsed > 5:
+            left = int((state['total'] - state['done']) * elapsed / done)
+            text += ' · ' + tr('{speed} files per minute, about {hours}:{minutes} left',
+                               speed=round(done * 60 / elapsed), hours=left // 3600,
+                               minutes=f'{left % 3600 // 60:02d}')
+        self.counts_var.set(text)
+        self.stage_var.set(tr('File {number} of {total}: {name}', number=min(state['done'] + 1, state['total']),
+                              total=state['total'], name=os.path.basename(state['file'])))
 
     def _toggle_details(self):
         if self.running:
@@ -751,8 +844,8 @@ class PipelineApp:
         do_db = payload['do_db']
         db_result = payload.get('db_result')
         db_error = payload.get('db_error') or ''
-        pc = payload.get('plan_counts') or {'update': 0, 'metadata': 0, 'delete_merged': 0,
-                                            'delete_auto_duplicate': 0, 'conflicts': 0, 'not_found': 0}
+        pc = payload.get('plan_counts') or {}
+        self.resumable = bool(std.get('later') or db_error)
 
         brief = []
         brief.append(
@@ -770,8 +863,8 @@ class PipelineApp:
                 res = db_result or {}
                 db_warnings = res.get('warnings') or []
                 db_bad_integrity = res.get('integrity') not in ('ok', up.NOT_REQUIRED, None, '')
-                changed = (res.get('applied', 0) + res.get('metadata_only', 0) + res.get('deleted', 0))
-                if changed == 0 and not res.get('backup'):
+                changed = sum(res.get(k, 0) for k in ('applied', 'metadata_only', 'repaired', 'deleted', 'orphans'))
+                if changed == 0:
                     brief.append(tr('Mixxx database: no changes were needed.'))
                 else:
                     brief.append(
@@ -791,8 +884,11 @@ class PipelineApp:
                 if db_warnings:
                     brief.append(tr('Database warnings: {db_warnings_count} (details below).',
                                     db_warnings_count=len(db_warnings)))
-        if std.get('backup'):
-            brief.append(tr('Report and log: {backup_root}', backup_root=std['backup']))
+        if std.get('later'):
+            brief.append(tr('Left for later: {later}. Continue the run to process these files again.',
+                            later=std['later']))
+        if std.get('report'):
+            brief.append(tr('Report: {report}', report=std['report']))
         self.summary_var.set('\n'.join(brief))
 
         std_ok = std.get('errors', 0) == 0
@@ -871,10 +967,16 @@ class PipelineApp:
                 elif kind == 'prog':
                     _, i, total = item
                     self.prog.configure(mode='determinate', maximum=max(total, 1), value=i)
+                elif kind == 'file':
+                    self._show_progress(item[1])
+                elif kind == 'needs_heal':
+                    if item[1] and not self.running:
+                        self._refresh_banner(True)
                 elif kind == 'stage':
                     text, mode = item[1], item[2]
                     self.stage_var.set(text)
                     if mode == 'busy':
+                        self.stop_btn.configure(state='disabled')  # the database is updated as a whole
                         self.prog.stop()
                         self.prog.configure(mode='indeterminate')
                         self.prog.start(12)
@@ -909,12 +1011,22 @@ class PipelineApp:
 # --------------------------------------------------------------------------- launch
 
 
-def run_gui(check_updates=False):
-    root = tk.Tk()
-    app = PipelineApp(root)
-    # the reference keeps the application from being garbage collected during mainloop
-    root._pipeline_app = app
-    if check_updates:
-        root.after(300, lambda: maybe_show_update(root))
-    root.after(200, app.resume_if_interrupted)
-    root.mainloop()
+def run_gui(check_updates=False, paths=()):
+    """Open the window, or show the one that is already open and pass `paths` to it."""
+    instance = single_instance.start(paths)
+    if instance is None:
+        return
+    try:
+        root = tk.Tk()
+        app = PipelineApp(root)
+        # the reference keeps the application from being garbage collected during mainloop
+        root._pipeline_app = app
+        single_instance.attach(root, instance, lambda: app.running, app.open_path)
+        if check_updates:
+            root.after(300, lambda: maybe_show_update(root))
+        root.after(200, app.check_state)
+        if paths:
+            root.after(250, lambda: app.open_path(paths[0]))
+        root.mainloop()
+    finally:
+        instance.close()
