@@ -1106,9 +1106,11 @@ def _can_combine(winner, loser):
 def preferred_cue_winner(current, existing):
     """Return the side with more user cues: 'current' or 'existing'.
 
-    `None` means "ask the user": the numbers are equal, or both sides have a
+    `None` means "ask the user": the numbers are equal, the cues of a side are not known, or both sides have a
     different rating, color, comment or locked beatgrid.
     """
+    if (current or {}).get('uncertain') or (existing or {}).get('uncertain'):
+        return None
     ours, theirs = user_cue_count(current), user_cue_count(existing)
     if ours == theirs:
         return None
@@ -1143,6 +1145,25 @@ def _processed_index(log_path):
             by_path[fs.norm_key(entry['new_path'])] = entry
             by_name.setdefault((str(entry.get('new_basename')).lower(), entry.get('new_size')), []).append(entry)
     return by_path, by_name
+
+
+def _earlier_paths(log_path):
+    """Where files of earlier runs were before: {path key: [paths]} and {audio_md5: [paths]}.
+
+    If the database was not updated after those runs, it still has the earlier paths.
+    """
+    by_path, by_audio = {}, {}
+    for entry in fs.load_logs(log_path):
+        if entry.get('status') not in ('updated', 'check', 'merged') or not entry.get('old_path'):
+            continue
+        old_key = fs.norm_key(entry['old_path'])
+        earlier = by_path.pop(old_key, [])
+        if entry.get('action') == 'rename' and entry.get('new_path'):
+            paths_before = earlier + [entry['old_path']]
+            by_path[fs.norm_key(entry['new_path'])] = paths_before
+            if entry.get('audio_md5'):
+                by_audio[entry['audio_md5']] = paths_before + [entry['new_path']]
+    return by_path, by_audio
 
 
 def process_folder(folder, recursive=False, number=False, online=True, preview=False, log=None, progress=None,
@@ -1294,11 +1315,28 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
     def db_original_for(current_path):
         return current_to_orig.get(fs.norm_key(current_path), current_path)
 
-    def db_track_for(current_path):
+    history = []  # [_earlier_paths(...)], read at the first name conflict
+
+    def db_track_for(current_path, audio_md5=None):
+        """The database record of a file, also if the database lags behind the log."""
         orig = db_original_for(current_path)
         full = library.get_track_full(path=orig)
         if full is None and fs.norm_key(orig) != fs.norm_key(current_path):
             full = library.get_track_full(path=current_path)
+        if not library.name:
+            return full
+        if not history:
+            history.append(_earlier_paths(permanent_log))
+        by_path, by_audio = history[0]
+        candidates = (by_path.get(fs.norm_key(orig), []) + by_path.get(fs.norm_key(current_path), [])
+                      + by_audio.get(audio_md5, []))
+        for path in candidates:
+            if os.path.exists(fs.from_db_path(path)):
+                continue  # another file has this path now
+            earlier = library.get_track_full(path=path)
+            # Mixxx may have added the renamed file as a new track without the user's cues
+            if earlier and (full is None or user_cue_count({'full': earlier}) > user_cue_count({'full': full})):
+                full = earlier
         return full
 
     def make_side(path, info=None, audio_md5=None, error=''):
@@ -1306,10 +1344,12 @@ def _process_folder(folder, recursive, number, online, preview, log, progress, c
             size = os.path.getsize(path)
         except OSError:
             size = 0
-        full = db_track_for(path)
+        full = db_track_for(path, audio_md5)
         return {'path': os.path.abspath(path), 'basename': os.path.basename(path), 'size': size,
                 'audio_md5': audio_md5, 'info': info, 'error': error, 'full': full,
-                'in_db': full is not None}
+                'in_db': full is not None,
+                # its cues are unknown: it may be a file that was moved by hand
+                'uncertain': full is None and library.has_missing_track(os.path.basename(path))}
 
     resolver = MetadataResolver() if online else None
     records = []

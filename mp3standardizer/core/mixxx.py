@@ -240,6 +240,11 @@ class MixxxLibrary(MixxxDB):
         if is_mixxx_running() is not False:
             raise SystemExit(tr('Mixxx is running. Close Mixxx and repeat the standardization.'))
 
+    def has_missing_track(self, name):
+        name = name.lower()
+        return any(path_basename(r['location']).lower() == name and not os.path.isfile(from_db_path(r['location']))
+                   for r in self.load_locations().values())
+
     def check_still_ready(self):
         """Notice Mixxx started in the middle of a run (checked at most twice a minute)."""
         if time.monotonic() < self._next_check:

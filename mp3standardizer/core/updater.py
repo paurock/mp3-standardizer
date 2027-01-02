@@ -161,7 +161,7 @@ def can_delete_track_now(con, item):
 
     if item.get('counts') and item['counts'] != track_counts(con, current):
         return False, tr('has cues/playlists/crates/analysis')
-    if item.get('keep_loc_id') is not None:
+    if item.get('keep_loc_id') is not None and not item.get('confirmed'):
         problems = duplicate_conflicts(con, _track_ids(con, item['keep_loc_id']), current, item.get('fewer_cues'))
         return not problems, ', '.join(problems)
     if item.get('confirmed'):
@@ -519,13 +519,19 @@ class _Planner:
             tr('merge: the record will be deleted; file kept: {merged_into}', merged_into=winner_path)])
         preferred = bool(event.get('cue_preference')) and event.get('loser_cues') is not None
         fewer_cues = event['loser_cues'] if preferred else None
-        if winner and (same_audio or preferred) and winner.get('lib_id') is not None and track.get('lib_id') is not None \
-                and not duplicate_conflicts(self.con, winner, track, fewer_cues):
+        # Before 1.2.0 files were merged only by the user's choice in the conflict window, but the log
+        # did not say so. Such a record is kept only if it has more cues than the winner.
+        confirmed = event.get('confirmed')
+        if confirmed is None and winner and winner.get('lib_id') is not None and not event.get('cue_preference'):
+            confirmed = track.get('lib_id') is None or (
+                len(_user_cues(self.con, track['lib_id'])) <= len(_user_cues(self.con, winner['lib_id'])))
+        if winner and (same_audio or preferred or confirmed) and winner.get('lib_id') is not None and track.get('lib_id') is not None \
+                and (confirmed or not duplicate_conflicts(self.con, winner, track, fewer_cues)):
             values.update(keep_loc_id=winner['loc_id'], fewer_cues=fewer_cues, same_audio=same_audio)
             moved = user_data_summary(self.con, track)
             if moved:
                 values['details'].append(tr('moved to the original record: {items}', items=', '.join(moved)))
-        elif not event.get('confirmed'):
+        elif not confirmed:
             fresh, why = is_fresh_mixxx_duplicate(self.con, track, ignore_analysis=True)
             if not fresh:
                 self.item('conflict_merge_has_user_data', track, **dict(values, details=[
@@ -535,7 +541,7 @@ class _Planner:
             tr('will be deleted: cues/hotcues {cues}, playlists {playlists}, '
                'crates {crates}, analysis {analysis}', **counts))
         self.deleted.add(track['loc_id'])
-        self.item('delete_merged', track, confirmed=bool(event.get('confirmed')), **values)
+        self.item('delete_merged', track, confirmed=bool(confirmed), **values)
 
     def plan_update(self, track, place):
         """Plan the new path, flags and metadata of a record. Returns False if the file is unreadable."""
@@ -745,7 +751,7 @@ def absorb_duplicate(con, keep, duplicate, same_audio=True):
         if values:
             con.execute('UPDATE library SET ' + ', '.join(f'"{f}"=?' for f in values) + ' WHERE id=?',
                         [*values.values(), keep_lib])
-        if not _user_cues(con, keep_lib):
+        if same_audio and not _user_cues(con, keep_lib):
             for cue in _user_cues(con, dup_lib):
                 con.execute('UPDATE cues SET track_id=? WHERE id=?', (keep_lib, cue['id']))
         con.execute('UPDATE PlaylistTracks SET track_id=? WHERE track_id=?', (keep_lib, dup_lib))
