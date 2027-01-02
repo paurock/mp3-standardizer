@@ -1,37 +1,43 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Ядро стандартизации: имена MP3 и теги ID3 по стандарту библиотеки DJ.
+"""Standardization core: MP3 names and ID3 tags in the DJ library standard.
 
-Чистый Python (только стандартная библиотека), без Tkinter и без привязки к ОС:
-  * имя файла -> "Исполнитель - Название.mp3" (без мусора, без _ и числовых хвостов);
-  * теги -> ID3v2.3, UTF-16 с BOM и нулём, TIT2/TPE1/[TRCK]/TALB/[TPOS]/TDRC/TCON,
-    полезные доп. кадры сохраняются, TYER/TDAT и ID3v1 удаляются, рекламный мусор чистится;
-  * обложка-заглушка muzmo.ru заменяется настоящей, отсутствующая обложка добавляется;
-  * если альбом/год/жанр отсутствуют или альбом — сборник, ищет оригинальный релиз
-    в Deezer/iTunes по названию, исполнителю и длительности трека;
-  * опционально нумерует файлы "10. ", "20. ", ... по времени добавления и пишет TRCK;
-  * спорные файлы помечает для ручной проверки;
-  * звук не трогает, оригиналы складывает в резервную копию.
+Pure Python (standard library only), no Tkinter, no OS or Mixxx dependency:
+  * file name -> "Artist - Title.mp3" (no junk, no _ and no numeric tails);
+  * tags -> ID3v2.3, UTF-16 with BOM and terminator, TIT2/TPE1/[TRCK]/TALB/[TPOS]/TDRC/TCON;
+    useful extra frames are kept, TYER/TDAT and ID3v1 are removed, ad junk is cleaned;
+  * the muzmo.ru placeholder cover is replaced with the real one, a missing cover is added;
+  * if album/year/genre are missing or the album is a compilation, the original release
+    is looked up in Deezer/iTunes by title, artist and track duration;
+  * optionally numbers files "10. ", "20. ", ... by the time they were added and writes TRCK;
+  * marks doubtful files for a manual check;
+  * never touches the audio; a file is replaced atomically, without backup copies;
+  * journals every step, so an interrupted run can be resumed (see core.session).
 
-Основная точка входа: process_folder(...). Окно — в mp3standardizer.ui.standardizer_app,
-командная строка — mp3standardizer.cli (mp3std standardize ...).
+Main entry point: process_folder(...). Both programs use it: the full one passes
+MixxxLibrary, the standalone renamer works with NullLibrary.
 """
+import contextlib
 import glob
 import hashlib
 import io
 import json
 import os
 import re
-import shutil
 import struct
 import sys
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 
-from . import mixxx as mx
-from .paths import backup_base_dir, file_added_ns
-from .settings import load_settings, save_settings  # noqa: F401  (реэкспорт для совместимости)
+from ..i18n import tr
+from . import fsutil as fs
+from .instance import work_lock
+from .library import NullLibrary
+from .paths import default_rename_log, file_added_ns, reports_dir
+from .session import RunInterrupted, Session
+from .settings import load_settings, save_settings  # noqa: F401  (re-export for compatibility)
 
 USER_AGENT = 'MP3Standardizer/1.0.0 (https://github.com/paurock/mp3-standardizer)'
 STUB_MD5S = {'dfb57101e4ec83f5cae72bc0f28d155f'}
@@ -197,7 +203,7 @@ def apic_is_stub(apic):
 
 
 def mpeg_duration(audio):
-    """Точная длительность по кадрам MPEG (Layer III), без ffmpeg."""
+    """Exact duration from MPEG frames (Layer III), without ffmpeg."""
     n = len(audio)
     br_v1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
     br_v2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0]
@@ -264,13 +270,16 @@ def sanitize_name(name):
     ext = ''
     if name.lower().endswith('.mp3'):
         name, ext = name[:-4], name[-4:]
-    # '?' в именах Windows запрещён, но в названиях песен это обычный вопросительный знак —
-    # убираем его (иначе на конце имени появлялся бы уродливый дефис)
+    # '?' is forbidden in Windows names but is an ordinary question mark in song titles:
+    # drop it (otherwise the name would end with an ugly hyphen)
     name = name.replace('?', ' ')
     name = re.sub(r'[<>:"/\\|*\x00-\x1f]', '-', name)
     name = re.sub(r'\s+', ' ', name)
     name = re.sub(r'[\s\-]+$', '', name)
     name = re.sub(r'^[\s\-]+', '', name)
+    # file systems allow 255 characters (bytes on Linux); leave room for a number and a suffix
+    while len(name) > 200 or len(name.encode('utf-8')) > 220:
+        name = name[:-1].rstrip(' -')
     return name + ext
 
 
@@ -302,19 +311,19 @@ def norm_key(s):
 
 
 def _case_key(s):
-    """Сравнение регистра без удаления значимой пунктуации."""
+    """Case comparison that keeps significant punctuation."""
     return re.sub(r'\s+', ' ', clean_text(s)).lower()
 
 
 def is_all_caps(s):
-    """True, если строка содержит буквы и все они в верхнем регистре."""
+    """True if the string has letters and all of them are upper case."""
     letters = [ch for ch in clean_text(s) if ch.isalpha()]
     return bool(letters) and all(ch.isupper() for ch in letters)
 
 
 
 def title_case(s):
-    """Привести название трека к регистру Названия Песни."""
+    """Convert a track title to Title Case."""
     word_re = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*", re.UNICODE)
     return word_re.sub(lambda match: match.group(0).lower().capitalize(), clean_text(s))
 
@@ -323,7 +332,7 @@ _DOTTED_INITIALS_RE = re.compile(r'(?:[^\W\d_]\.){2,}', re.UNICODE)
 
 
 def artist_case(s):
-    """Нормализовать регистр полного имени исполнителя по числу букв."""
+    """Normalize the case of a full artist name depending on its letter count."""
     artist = clean_text(s)
     if not artist:
         return ''
@@ -401,19 +410,56 @@ def guess_genre(artist, album, title):
 
 
 class MetadataResolver:
-    def __init__(self, timeout=15):
+    """Album, year, genre and cover lookup.
+
+    Never holds the run for long: short timeouts, one retry, and after several
+    failures in a row the lookup is off for a few minutes (`offline`).
+    """
+
+    ATTEMPTS = 2
+    MAX_FAILURES = 4
+    PAUSE = 300
+
+    def __init__(self, timeout=8):
         self.timeout = timeout
         self.album_cache = {}
         self.cover_cache = {}
         self.musicbrainz_cache = {}
+        self.lookup_cache = {}
         self.last_musicbrainz_request = 0.0
         self.last_error = ''
+        self.failures = 0
+        self.offline_until = 0.0
+
+    @property
+    def offline(self):
+        return time.monotonic() < self.offline_until
+
+    def _download(self, url, headers, limit=None):
+        if self.offline:
+            raise OSError(tr('no connection to the lookup services'))
+        request = urllib.request.Request(url, headers=dict({'User-Agent': USER_AGENT}, **headers))
+        for attempt in range(self.ATTEMPTS):
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                    data = response.read(limit) if limit else response.read()
+                self.failures = 0
+                return data
+            except urllib.error.HTTPError as ex:
+                self.failures = 0  # the service answers, so the connection works
+                if ex.code not in (429, 500, 502, 503, 504) or attempt + 1 == self.ATTEMPTS:
+                    raise
+            except OSError:
+                if attempt + 1 == self.ATTEMPTS:
+                    self.failures += 1
+                    if self.failures >= self.MAX_FAILURES:
+                        self.failures = 0
+                        self.offline_until = time.monotonic() + self.PAUSE
+                    raise
+            time.sleep(1)
 
     def _get_json(self, url):
-        req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept': 'application/json'})
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
-            data = r.read()
-        return json.loads(data.decode('utf-8'))
+        return json.loads(self._download(url, {'Accept': 'application/json'}).decode('utf-8'))
 
     def get_cover(self, url):
         if not url:
@@ -421,11 +467,8 @@ class MetadataResolver:
         if url in self.cover_cache:
             return self.cover_cache[url]
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                img = r.read(2_500_000)
+            img = self._download(url, {}, 2_500_000)
         except Exception:
-            self.cover_cache[url] = None
             return None
         if img[:3] == b'\xff\xd8\xff' or img[:8] == b'\x89PNG\r\n\x1a\n':
             self.cover_cache[url] = img
@@ -544,12 +587,12 @@ class MetadataResolver:
         return out
 
     def _musicbrainz_names(self, artist, title, duration):
-        """Найти точное совпадение записи в MusicBrainz и вернуть её официальные credit/title."""
+        """Find an exact recording match in MusicBrainz and return its official credit/title."""
         key = (_case_key(artist), _case_key(title), round(duration or 0))
         if key in self.musicbrainz_cache:
             return self.musicbrainz_cache[key]
 
-        # MusicBrainz ограничивает частоту запросов одним запросом в секунду на IP.
+        # MusicBrainz limits clients to one request per second per IP.
         wait = 1.1 - (time.monotonic() - self.last_musicbrainz_request)
         if wait > 0:
             time.sleep(wait)
@@ -579,8 +622,8 @@ class MetadataResolver:
             ).strip()
             if not candidate_title or not candidate_artist:
                 continue
-            # Для автоматической замены регистра принимаем только точное совпадение
-            # исполнителя и названия без учёта регистра, но с сохранением пунктуации.
+            # Automatic case replacement only accepts an exact match of
+            # artist and title, ignoring case but keeping punctuation.
             if _case_key(candidate_title) != _case_key(title):
                 continue
             if _case_key(candidate_artist) != _case_key(artist):
@@ -603,13 +646,13 @@ class MetadataResolver:
             best_score = max(item['score'] for item in matches)
             best_matches = [item for item in matches if item['score'] == best_score]
             spellings = {(item['artist'], item['title']) for item in best_matches}
-            # Несколько вариантов написания с одинаковым лучшим score — неоднозначность.
+            # Several spellings with the same best score are ambiguous.
             result = best_matches[0] if len(spellings) == 1 else None
         self.musicbrainz_cache[key] = result
         return result
 
     def lookup_names(self, artist, title, duration):
-        """Возвращает написание исполнителя/композиции только при точном совпадении."""
+        """Return the artist/title spelling only on an exact match."""
         if not artist or not title:
             return None
         return self._musicbrainz_names(artist, title, duration)
@@ -671,7 +714,7 @@ def _artist_norm(s):
 
 
 def canonical_artist(existing, candidate):
-    """Если кандидат — то же имя (с точностью до регистра/пунктуации) и в той же письменности, взять написание из базы."""
+    """Take the database spelling if the candidate is the same name (up to case/punctuation) in the same script."""
     cand = clean_text(candidate or '')
     if not cand:
         return existing
@@ -687,7 +730,7 @@ def canonical_artist(existing, candidate):
 
 
 def canonical_title(existing, candidate):
-    """Принимать написание из базы только для того же названия и той же письменности."""
+    """Accept the database spelling only for the same title in the same script."""
     current = clean_text(existing)
     canonical = clean_text(candidate or '')
     if not current or not canonical:
@@ -701,7 +744,8 @@ def canonical_title(existing, candidate):
 
 
 def read_mp3_info(path):
-    raw = open(path, 'rb').read()
+    with open(path, 'rb') as f:
+        raw = f.read()
     tag_end, ver, frames = parse_id3(raw)
     audio, had_v1 = split_tail(raw, tag_end)
 
@@ -781,7 +825,7 @@ def build_tag(frames, old_tag_total):
 
 
 def unique_name(base_name, year, reserved, dir_path, current_base):
-    """Подобрать имя, не совпадающее с зарезервированными/существующими файлами."""
+    """Pick a name that does not clash with reserved/existing files."""
     cand = base_name
     stem, ext = os.path.splitext(cand)
 
@@ -807,7 +851,7 @@ def unique_name(base_name, year, reserved, dir_path, current_base):
         k += 1
 
 
-# --------------------------------------------------------------------------- конфликты имён и лог
+# --------------------------------------------------------------------------- name conflicts and log
 
 
 def info_text_tag(info, fid):
@@ -824,7 +868,7 @@ def _short_val(v, limit=160):
     if v is None:
         return '—'
     if isinstance(v, (bytes, bytearray)):
-        return f'<{len(v)} байт>'
+        return tr('<{v_count} bytes>', v_count=len(v))
     s = str(v).replace('\n', ' / ').strip()
     if not s:
         return '—'
@@ -838,12 +882,15 @@ def _fmt_cue(c):
         color = 0
     label = (c.get('label') or '').strip()
     if c.get('type') == 1 and int(c.get('hotcue', -1)) >= 0:
-        s = f"хоткью {int(c.get('hotcue')) + 1}: поз. {float(c.get('position', 0)):.3f}"
+        s = tr('hotcue {hotcue}: pos. {position:.3f}',
+               hotcue=int(c.get('hotcue')) + 1, position=float(c.get('position', 0)))
     else:
-        s = f"метка type={c.get('type')}: поз. {float(c.get('position', 0)):.3f}, длина {float(c.get('length') or 0):.3f}, hotcue={c.get('hotcue')}"
+        s = tr('cue type={type}: pos. {position:.3f}, length {length:.3f}, hotcue={hotcue}',
+               type=c.get('type'), position=float(c.get('position', 0)), length=float(c.get('length') or 0),
+               hotcue=c.get('hotcue'))
     if label:
-        s += f", подпись «{label}»"
-    s += f", цвет #{color:06X}"
+        s += tr(', label “{label}”', label=label)
+    s += tr(', color #{color:06X}', color=color)
     return s
 
 
@@ -857,34 +904,39 @@ def _cue_sig(cues):
 
 def _cue_list_lines(cues, prefix='      '):
     if not cues:
-        return [prefix + 'нет']
+        return [prefix + tr('none')]
     return [prefix + _fmt_cue(c) for c in cues]
 
 
-def _fmt_file_side(side):
+def _fmt_file_side(side, show_db=True):
     lines = []
-    lines.append(f"  Путь: {side.get('path')}")
-    lines.append(f"  Размер: {side.get('size')} байт; audio_md5: {side.get('audio_md5') or '—'}")
+    lines.append(tr('  Path: {path}', path=side.get('path')))
+    lines.append(tr('  Size: {size} bytes; audio_md5: {audio_md5}',
+                    size=side.get('size'), audio_md5=side.get('audio_md5') or '—'))
     if side.get('error'):
-        lines.append(f"  Ошибка чтения файла: {side['error']}")
+        lines.append(tr('  File read error: {error}', error=side['error']))
         return lines
     info = side.get('info') or {}
     if info:
-        lines.append("  Теги файла:")
+        lines.append(tr('  File tags:'))
         lines.append(f"    title={_short_val(info.get('title'))}; artist={_short_val(info.get('artist'))}; "
                      f"album={_short_val(info.get('album'))}; year={_short_val(info.get('year'))}; "
                      f"genre={_short_val(info.get('genre'))}")
         lines.append(f"    track={_short_val(info.get('track'))}; album_artist={_short_val(info_text_tag(info, 'TPE2'))}; "
                      f"composer={_short_val(info_text_tag(info, 'TCOM'))}; grouping={_short_val(info_text_tag(info, 'TIT1'))}")
         if info.get('duration'):
-            lines.append(f"    длительность: {info.get('duration'):.2f} с; обложка: "
-                         f"{'есть' if info.get('apic') else 'нет'}")
+            lines.append(tr('    duration: {duration:.2f} s; cover: {apic}',
+                            duration=info.get('duration'),
+                            apic=tr('available') if info.get('apic') else tr('no')))
+    if not show_db:
+        return lines
     full = side.get('full')
     if full and full.get('library'):
         lib = full['library']
         loc = full.get('location') or {}
-        lines.append(f"  В базе Mixxx: library.id={full.get('lib_id')}, track_locations.id={full.get('loc_id')}")
-        lines.append(f"    папка: {loc.get('directory')}")
+        lines.append(tr('  In the Mixxx database: library.id={lib_id}, track_locations.id={loc_id}',
+                        lib_id=full.get('lib_id'), loc_id=full.get('loc_id')))
+        lines.append(tr('    folder: {directory}', directory=loc.get('directory')))
         lines.append(f"    artist={_short_val(lib.get('artist'))}; title={_short_val(lib.get('title'))}; "
                      f"album={_short_val(lib.get('album'))}; year={_short_val(lib.get('year'))}; "
                      f"genre={_short_val(lib.get('genre'))}; tracknumber={_short_val(lib.get('tracknumber'))}")
@@ -892,63 +944,71 @@ def _fmt_file_side(side):
                      f"grouping={_short_val(lib.get('grouping'))}")
         lines.append(f"    BPM={_short_val(lib.get('bpm'))} (lock={lib.get('bpm_lock')}); key={_short_val(lib.get('key'))}; "
                      f"rating={lib.get('rating')}; comment={_short_val(lib.get('comment'))}")
-        lines.append(f"    прослушиваний={lib.get('timesplayed')}; последнее={_short_val(lib.get('last_played_at'))}; "
-                     f"цвет={lib.get('color')}; длительность={_short_val(lib.get('duration'))}; "
-                     f"bitrate={lib.get('bitrate')}; samplerate={lib.get('samplerate')}")
-        lines.append(f"    плейлисты: {_short_val(', '.join(full.get('playlists') or []))}")
-        lines.append(f"    крейты: {_short_val(', '.join(full.get('crates') or []))}")
-        lines.append("  Метки в базе Mixxx:")
+        lines.append(tr('    times played={timesplayed}; last played={last_played_at}; '
+                        'color={color}; duration={duration}; bitrate={bitrate}; '
+                        'samplerate={samplerate}',
+                        timesplayed=lib.get('timesplayed'),
+                        last_played_at=_short_val(lib.get('last_played_at')), color=lib.get('color'),
+                        duration=_short_val(lib.get('duration')), bitrate=lib.get('bitrate'),
+                        samplerate=lib.get('samplerate')))
+        lines.append(tr('    playlists: {items}', items=_short_val(', '.join(full.get('playlists') or []))))
+        lines.append(tr('    crates: {items}', items=_short_val(', '.join(full.get('crates') or []))))
+        lines.append(tr('  Cues in the Mixxx database:'))
         lines.extend(_cue_list_lines(full.get('cues') or []))
     else:
-        lines.append("  В базе Mixxx: записи нет")
+        lines.append(tr('  In the Mixxx database: no record'))
     return lines
 
 
 def format_conflict_text(ctx):
-    """Текст для окна конфликта и отчёта: что за файлы и чем они различаются."""
+    """Text for the conflict window and the report: what the files are and how they differ."""
     cur = ctx['current']
     ex = ctx['existing']
+    show_db = bool(ctx.get('library', 'Mixxx'))
     lines = []
-    lines.append(f"Два файла претендуют на одно имя: {ctx.get('want_name', '')}")
+    lines.append(tr('Two files claim the same name: {want_name}', want_name=ctx.get('want_name', '')))
     lines.append("")
-    lines.append("A — текущий обрабатываемый файл:")
-    lines.extend(_fmt_file_side(cur))
+    lines.append(tr('A: the file being processed:'))
+    lines.extend(_fmt_file_side(cur, show_db))
     lines.append("")
-    lines.append("B — файл, который уже лежит на этом месте:")
-    lines.extend(_fmt_file_side(ex))
+    lines.append(tr('B: the file that is already there:'))
+    lines.extend(_fmt_file_side(ex, show_db))
     lines.append("")
-    lines.append("=== РАЗЛИЧИЯ ===")
+    lines.append(tr('=== DIFFERENCES ==='))
     diffs = []
 
-    # звук
+    # audio
     ma, mb = cur.get('audio_md5'), ex.get('audio_md5')
     if ma and mb:
         if ma == mb:
-            diffs.append(f"Звук: идентичен (audio_md5 {ma})")
+            diffs.append(tr('Audio: identical (audio_md5 {ma})', ma=ma))
         else:
-            diffs.append(f"Звук: РАЗЛИЧАЕТСЯ (A: {ma}, B: {mb}) — это разные файлы/версии, "
-                         f"при слиянии одна версия будет потеряна")
+            diffs.append(tr('Audio: DIFFERENT (A: {ma}, B: {mb}). These are different files or '
+                            'versions; merging will lose one of them',
+                            ma=ma, mb=mb))
     else:
-        diffs.append("Звук: не удалось сравнить audio_md5 (нет данных по одному из файлов)")
+        diffs.append(tr('Audio: could not compare audio_md5 (no data for one of the files)'))
 
     fa, fb = cur.get('full'), ex.get('full')
     la = (fa or {}).get('library') if fa else None
     lb = (fb or {}).get('library') if fb else None
-    if not la and not lb:
-        diffs.append("Данные в базе Mixxx: отсутствуют у обоих файлов")
+    if not show_db:
+        pass
+    elif not la and not lb:
+        diffs.append(tr('Mixxx database data: neither file has any'))
     elif not la:
-        diffs.append("Данные в базе Mixxx: есть только у файла B, у файла A записи в базе нет")
+        diffs.append(tr('Mixxx database data: only file B has it, file A has no record'))
     elif not lb:
-        diffs.append("Данные в базе Mixxx: есть только у файла A, у файла B записи в базе нет")
+        diffs.append(tr('Mixxx database data: only file A has it, file B has no record'))
     else:
         field_list = [
-            ('artist', 'Исполнитель'), ('title', 'Название'), ('album', 'Альбом'), ('year', 'Год'),
-            ('genre', 'Жанр'), ('tracknumber', 'Номер трека'), ('album_artist', 'Album artist'),
-            ('composer', 'Композитор'), ('grouping', 'Группировка'), ('bpm', 'BPM'),
-            ('bpm_lock', 'BPM lock'), ('key', 'Тональность'), ('rating', 'Рейтинг'),
-            ('comment', 'Комментарий'), ('color', 'Цвет'), ('timesplayed', 'Прослушиваний'),
-            ('last_played_at', 'Последнее прослушивание'), ('datetime_added', 'Дата добавления'),
-            ('duration', 'Длительность'), ('bitrate', 'Битрейт'), ('samplerate', 'Частота'),
+            ('artist', tr('Artist')), ('title', tr('Title')), ('album', tr('Album')), ('year', tr('Year')),
+            ('genre', tr('Genre')), ('tracknumber', tr('Track number')), ('album_artist', 'Album artist'),
+            ('composer', tr('Composer')), ('grouping', tr('Grouping')), ('bpm', 'BPM'),
+            ('bpm_lock', 'BPM lock'), ('key', tr('Key')), ('rating', tr('Rating')),
+            ('comment', tr('Comment')), ('color', tr('Color')), ('timesplayed', tr('Times played')),
+            ('last_played_at', tr('Last played')), ('datetime_added', tr('Date added')),
+            ('duration', tr('Duration')), ('bitrate', tr('Bitrate')), ('samplerate', tr('Sample rate')),
             ('replaygain', 'Replaygain'),
         ]
         same = []
@@ -956,90 +1016,195 @@ def format_conflict_text(ctx):
             va = la.get(key)
             vb = lb.get(key)
             if va != vb:
-                diffs.append(f"{label} (база): A = {_short_val(va)}; B = {_short_val(vb)}")
+                diffs.append(tr('{label} (database): A = {va}; B = {vb}',
+                                label=label, va=_short_val(va), vb=_short_val(vb)))
             else:
                 same.append(label)
-        # метки
+        # cues
         if _cue_sig(fa.get('cues')) != _cue_sig(fb.get('cues')):
-            diffs.append(f"Метки/хоткью: РАЗЛИЧАЮТСЯ (A: {len(fa.get('cues') or [])}, B: {len(fb.get('cues') or [])})")
+            diffs.append(tr('Cues/hotcues: DIFFERENT (A: {cues_count}, B: {cues_count2})',
+                            cues_count=len(fa.get('cues') or []), cues_count2=len(fb.get('cues') or [])))
             diffs.append("  A:")
             diffs.extend(_cue_list_lines(fa.get('cues') or [], '    '))
             diffs.append("  B:")
             diffs.extend(_cue_list_lines(fb.get('cues') or [], '    '))
         else:
-            same.append(f"Метки ({len(fa.get('cues') or [])})")
+            same.append(tr('Cues ({cues_count})', cues_count=len(fa.get('cues') or [])))
         # beatgrid / key blobs
         if (la.get('beats') != lb.get('beats') or la.get('beats_version') != lb.get('beats_version') or
                 la.get('beats_sub_version') != lb.get('beats_sub_version')):
-            diffs.append("Beatgrid (байты/версия): различается")
+            diffs.append(tr('Beatgrid (bytes/version): different'))
         else:
             same.append('Beatgrid')
         if (la.get('key') != lb.get('key') or la.get('key_id') != lb.get('key_id') or
                 fa.get('keys_hash') != fb.get('keys_hash')):
-            diffs.append("Данные тональности (key/key_id/keys): различаются")
+            diffs.append(tr('Key data (key/key_id/keys): different'))
         else:
-            same.append('Тональность (детально)')
-        # плейлисты/крейты
+            same.append(tr('Key (detailed)'))
+        # playlists/crates
         if sorted(fa.get('playlists') or []) != sorted(fb.get('playlists') or []):
-            diffs.append(f"Плейлисты: A = {_short_val(', '.join(fa.get('playlists') or []))}; "
-                         f"B = {_short_val(', '.join(fb.get('playlists') or []))}")
+            diffs.append(tr('Playlists: A = {items}; B = {items2}',
+                            items=_short_val(', '.join(fa.get('playlists') or [])),
+                            items2=_short_val(', '.join(fb.get('playlists') or []))))
         else:
-            same.append('Плейлисты')
+            same.append(tr('Playlists'))
         if sorted(fa.get('crates') or []) != sorted(fb.get('crates') or []):
-            diffs.append(f"Крейты: A = {_short_val(', '.join(fa.get('crates') or []))}; "
-                         f"B = {_short_val(', '.join(fb.get('crates') or []))}")
+            diffs.append(tr('Crates: A = {items}; B = {items2}',
+                            items=_short_val(', '.join(fa.get('crates') or [])),
+                            items2=_short_val(', '.join(fb.get('crates') or []))))
         else:
-            same.append('Крейты')
-        # обложка
+            same.append(tr('Crates'))
+        # cover
         if (la.get('coverart_hash') != lb.get('coverart_hash') or
                 (la.get('coverart_digest') != lb.get('coverart_digest'))):
-            diffs.append("Обложка (данные в базе): различается")
+            diffs.append(tr('Cover (database data): different'))
         else:
-            same.append('Обложка в базе')
+            same.append(tr('Cover in the database'))
         if same:
-            diffs.append("Совпадает: " + ', '.join(same))
+            diffs.append(tr('Identical: ') + ', '.join(same))
 
-    lines.extend(diffs if diffs else ['Существенных различий не найдено.'])
+    lines.extend(diffs if diffs else [tr('No significant differences found.')])
     return '\n'.join(lines)
 
 
+# Cue types the user creates in Mixxx: HotCue, Loop, Jump. Everything else is set
+# by Mixxx itself when a track is analyzed or loaded: MainCue (2), Intro (6),
+# Outro (7) and the audible-sound range (8).
+USER_CUE_TYPES = (1, 4, 5)
+
+
+def is_user_cue(cue):
+    """True for a cue the user has set (hotcue, saved loop or jump)."""
+    kind = cue.get('type')
+    if kind is None or kind in USER_CUE_TYPES:
+        return True
+    hotcue = cue.get('hotcue')
+    return hotcue is not None and int(hotcue) >= 0
+
+
+def user_cue_count(side):
+    """Number of user cues of a conflict side; a file Mixxx does not know has none."""
+    full = (side or {}).get('full') or {}
+    return sum(1 for cue in full.get('cues') or [] if is_user_cue(cue))
+
+
+def _can_combine(winner, loser):
+    """Whether the other user data of the loser can go to the winner without losing anything.
+
+    Playlists, crates and the play count are always moved. Must not be looser than
+    core.updater.duplicate_conflicts, or the file is deleted and its record stays.
+    """
+    a = ((winner or {}).get('full') or {}).get('library') or {}
+    b = ((loser or {}).get('full') or {}).get('library') or {}
+    if b.get('mixxx_deleted'):
+        return False
+    if any(a.get(field) and b.get(field) and a[field] != b[field] for field in ('rating', 'color', 'comment')):
+        return False
+    return not (b.get('bpm_lock') and a.get('bpm') and a.get('beats') != b.get('beats'))
+
+
 def preferred_cue_winner(current, existing):
-    """Вернуть сторону с метками, если они есть только у одной стороны."""
-    current_has_cues = bool(((current or {}).get('full') or {}).get('cues'))
-    existing_has_cues = bool(((existing or {}).get('full') or {}).get('cues'))
-    if current_has_cues == existing_has_cues:
+    """Return the side with more user cues: 'current' or 'existing'.
+
+    `None` means "ask the user": the numbers are equal, or both sides have a
+    different rating, color, comment or locked beatgrid.
+    """
+    ours, theirs = user_cue_count(current), user_cue_count(existing)
+    if ours == theirs:
         return None
-    return 'current' if current_has_cues else 'existing'
+    if ours > theirs:
+        return 'current' if _can_combine(current, existing) else None
+    return 'existing' if _can_combine(existing, current) else None
 
 
-def _copy_loser_to_backup(src_path, backup_root):
-    """Резервная копия проигравшего файла перед слиянием."""
-    if not backup_root:
-        return ''
-    d = os.path.join(backup_root, 'слитые_файлы')
-    os.makedirs(d, exist_ok=True)
-    bak = mx.unique_dest_path(d, os.path.basename(src_path))
-    shutil.copy2(src_path, bak)
-    return bak
+def _count(records):
+    """Counters of a run by the record status."""
+    def number(status):
+        return sum(1 for r in records if r['status'] == status)
+    return {'updated': number('updated'), 'check': number('check'), 'skipped': number('skipped'),
+            'errors': number('error'),
+            'merged': sum(1 for r in records if r['status'] == 'merged' or r.get('action') == 'merged_current')}
+
+
+class _Postponed(Exception):
+    """A name conflict found while the questions are left for the end of the run."""
+
+
+def _processed_index(log_path):
+    """Files finished by earlier runs: {path key: entry} and {(name, size): [entry]}."""
+    by_path, by_name = {}, {}
+    for entry in fs.load_jsonl(log_path):
+        if entry.get('moved_only'):
+            continue  # found by the check of the library, not standardized
+        if entry.get('status') not in ('updated', 'check', 'merged') or not entry.get('old_path'):
+            continue
+        by_path.pop(fs.norm_key(entry['old_path']), None)
+        if entry.get('action') == 'rename' and entry.get('new_path'):
+            by_path[fs.norm_key(entry['new_path'])] = entry
+            by_name.setdefault((str(entry.get('new_basename')).lower(), entry.get('new_size')), []).append(entry)
+    return by_path, by_name
 
 
 def process_folder(folder, recursive=False, number=False, online=True, preview=False, log=None, progress=None,
-                   conflict_resolver=None, files=None, prefer_cued=False):
-    """Обработать папку или явно переданный список файлов (`files`).
+                   conflict_resolver=None, files=None, prefer_cued=False, library=None,
+                   session=None, session_meta=None, keep_session=False, should_stop=None,
+                   skip_processed=False, conflicts_last=False, observer=None):
+    """Process a folder or an explicit list of files (`files`).
 
-    `files` используется пайплайном, когда пользователь выбрал отдельные треки
-    или снял галочки в списке. В этом случае `folder` — общая папка выбранных
-    файлов (для имени резервной копии и относительных путей).
-    `prefer_cued` автоматически оставляет сторону с метками Mixxx, если они
-    есть только у одной стороны конфликта; иначе используется resolver.
+    The pipeline uses `files` when the user picked individual tracks or
+    unchecked some in the list. `folder` is then the common folder of the
+    chosen files. No backup copies are made: a file is replaced atomically, and a
+    file that loses a merge is deleted for good.
+    `prefer_cued` automatically keeps the side with more Mixxx cues of a
+    conflict (see preferred_cue_winner); with equal numbers the resolver decides.
+    `library` is the DJ library the files may belong to (see core.library);
+    without it the files are simply renamed on disk.
+
+    Every change is journaled first. If the run stops (crash, closed window, full
+    disk), pass `session=Session.load(...)` to continue from the same file;
+    the other options are then taken from the session. `should_stop()` is checked
+    between files. An interrupted run raises RunInterrupted.
+    `skip_processed` leaves out files that an earlier run has finished (by the log).
+    `conflicts_last` asks about name conflicts after all the other files. The resolver may
+    answer {'action': 'defer'}: the file then stays in the session for the next resume,
+    just like a file that was locked.
+    `observer(dict)` is told about the current file and the counters before each file.
+    `session_meta` is stored in the session for the caller; `keep_session` leaves
+    the finished session on disk so that the caller can complete its own stage.
     """
-    if log is None:
-        log = print
+    library = library or NullLibrary()
+    try:
+        with contextlib.nullcontext() if preview and session is None else work_lock():
+            return _process_folder(
+                folder, recursive, number, online, preview, log or print, progress, conflict_resolver, files,
+                prefer_cued, library, session, session_meta, keep_session,
+                should_stop or (lambda: False), skip_processed, conflicts_last, observer)
+    finally:
+        library.close()
+        if session is not None and not keep_session:
+            session.release()
+
+
+def _process_folder(folder, recursive, number, online, preview, log, progress, conflict_resolver, files,
+                    prefer_cued, library, session, session_meta, keep_session, should_stop, skip_processed,
+                    conflicts_last, observer):
+    resumed = session is not None
+    if resumed:
+        if not session.acquire():
+            raise SystemExit(tr('This run is already being continued in another window.'))
+        folder, files, preview = session.folder, session.files, False
+        number = bool(session.options.get('number'))
+        online = bool(session.options.get('online'))
+        prefer_cued = bool(session.options.get('prefer_cued'))
+        skip_processed = bool(session.options.get('skip_processed'))
+        session.requeue()
     folder = os.path.abspath(folder)
     if not os.path.isdir(folder):
-        raise SystemExit(f'Папка не найдена: {folder}')
+        raise SystemExit(tr('Folder not found: {folder}', folder=folder))
     explicit_files = files is not None
-    if explicit_files:
+    if resumed:
+        files = list(files)
+    elif explicit_files:
         seen = set()
         selected = []
         for p in files:
@@ -1062,75 +1227,78 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
     else:
         files = [p for p in glob.glob(os.path.join(folder, '*.mp3')) if os.path.isfile(p)]
 
-    files.sort(key=file_added_ns)
+    if not resumed:  # a resumed run keeps the original order, otherwise the numbering would change
+        files.sort(key=file_added_ns)
     n = len(files)
-    log(f'Папка: {folder}')
-    log((f'Выбрано MP3: {n}' if explicit_files else f'Найдено MP3: {n}')
-        + (' (включая подпапки)' if recursive and not explicit_files else '')
-        + (' [ПРЕДПРОСМОТР]' if preview else ''))
+    log(tr('Folder: {folder}', folder=folder))
+    log((tr('MP3 files selected: {n}', n=n) if explicit_files else tr('MP3 files found: {n}', n=n))
+        + (tr(' (including subfolders)') if recursive and not explicit_files else '')
+        + (tr(' [PREVIEW]') if preview else ''))
     if not n:
         return {'folder': folder, 'total': 0, 'updated': 0, 'skipped': 0, 'check': 0, 'errors': 0,
-                'merged': 0, 'backup': '', 'report': '', 'records': []}
+                'merged': 0, 'later': 0, 'report_dir': '', 'report': '', 'records': []}
 
-    backup_root = ''
-    report_path = ''
-    run_log_path = ''
+    if library.error:
+        raise SystemExit(tr('Could not open the Mixxx database: {error}', error=library.error))
     if not preview:
-        backup_root = os.path.join(backup_base_dir(),
-                                   time.strftime('%Y%m%d_%H%M%S') + '_' + sanitize_name(os.path.basename(folder) or 'folder'))
-        os.makedirs(backup_root, exist_ok=True)
-        report_path = os.path.join(backup_root, 'отчёт.txt')
-        run_log_path = os.path.join(backup_root, 'rename_log.jsonl')
+        library.check_ready()
+    library_roots = library.roots()
 
-    # Mixxx: корни библиотеки и проверка членства в базе
-    mixxx = mx.MixxxDB()
-    if mixxx.error:
-        raise SystemExit(f'Не удалось открыть базу Mixxx: {mixxx.error}')
-    library_roots = mixxx.roots()
-    if (not preview) and mx.is_mixxx_running() is not False:
-        mixxx.close()
-        raise SystemExit('Mixxx запущен. Закройте Mixxx и повторите стандартизацию.')
+    report_dir = report_path = ''
+    permanent_log = default_rename_log()
+    run_id = session.start['run_id'] if resumed else time.strftime('%Y%m%d_%H%M%S') + f'_{os.getpid()}'
+    if not preview:
+        report_dir = (resumed and session.start.get('report_dir')) or os.path.join(reports_dir(), run_id)
+        try:
+            os.makedirs(report_dir, exist_ok=True)
+            fs.require_space(report_dir, 20 * 1024 * 1024)  # the logs and the report
+            sizes = {}
+            for path in files:
+                try:
+                    sizes[os.path.dirname(path)] = max(sizes.get(os.path.dirname(path), 0), os.path.getsize(path))
+                except OSError:
+                    pass
+            for dir_path, size in sizes.items():
+                fs.require_space(dir_path, size)
+            if not resumed:
+                session = Session.create(
+                    run_id, files, folder,
+                    {'number': number, 'online': online, 'prefer_cued': prefer_cued,
+                     'skip_processed': skip_processed}, report_dir, session_meta)
+        except OSError as ex:
+            raise SystemExit(tr('Could not prepare the run, no file was changed: {ex}', ex=ex))
+        report_path = os.path.join(report_dir, 'report.txt')
 
-    permanent_log = mx.default_rename_log()
-    run_id = time.strftime('%Y%m%d_%H%M%S') + f'_{os.getpid()}'
     current_to_orig = {}
     removed_paths = set()
 
-    def log_write(entry):
+    def log_entry(entry, **values):
         if preview:
             return
-        e = {'ts': time.strftime('%Y-%m-%d %H:%M:%S'), 'run_id': run_id,
-             'folder': mx.to_db_path(folder)}
-        e.update(entry)
+        entry = dict({'ts': time.strftime('%Y-%m-%d %H:%M:%S'), 'run_id': run_id,
+                      'folder': fs.to_db_path(folder)}, **dict(entry, **values))
         try:
-            mx.append_jsonl(permanent_log, e)
-        except Exception as ex:
-            log(f'Не удалось записать журнал переименований: {ex}')
-        if run_log_path:
-            try:
-                mx.append_jsonl(run_log_path, e)
-            except Exception:
-                pass
+            fs.append_jsonl(permanent_log, entry)
+        except OSError as ex:
+            # Without the log the database could not be updated: stop here, the
+            # open intent in the session will be settled when the run is resumed.
+            raise RunInterrupted(tr('Could not write the rename log: {ex}', ex=ex))
+
+    def log_write(entry):
+        log_entry(entry)
 
     def wal_write_pending(entry):
-        """Записать 'pending' интент в журнал перед мутей."""
-        if preview:
-            return
-        e = dict(entry)
-        e['status'] = 'pending'
-        try:
-            mx.append_jsonl(permanent_log, e)
-        except Exception:
-            pass
+        """Write a 'pending' intent to the log before changing anything."""
+        log_entry(entry, status='pending')
 
     def db_original_for(current_path):
-        return current_to_orig.get(mx.norm_key(current_path), current_path)
+        return current_to_orig.get(fs.norm_key(current_path), current_path)
 
     def db_track_for(current_path):
         orig = db_original_for(current_path)
-        full = mixxx.get_track_full(path=orig)
-        if full is None and mx.norm_key(orig) != mx.norm_key(current_path):
-            full = mixxx.get_track_full(path=current_path)
+        full = library.get_track_full(path=orig)
+        if full is None and fs.norm_key(orig) != fs.norm_key(current_path):
+            full = library.get_track_full(path=current_path)
         return full
 
     def make_side(path, info=None, audio_md5=None, error=''):
@@ -1145,8 +1313,8 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
 
     resolver = MetadataResolver() if online else None
     records = []
-    # зарезервированные имена по папкам: все существующие MP3 в папках выбранных
-    # файлов, включая неотмеченные, чтобы не занять чужое имя при частичном выборе
+    # names reserved per folder: every existing MP3 in the folders of the selected
+    # files, including unchecked ones, so a partial selection never takes another file's name
     reserved = {}
     reserved_dirs = {}
     for p in files:
@@ -1165,45 +1333,128 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         d = os.path.normcase(os.path.dirname(p))
         reserved.setdefault(d, set()).add(os.path.normcase(os.path.basename(p)))
 
-    for idx, path in enumerate(files, 1):
-        if progress:
-            progress(idx - 1, n)
+    processed_by_path, processed_by_name = (_processed_index(permanent_log) if skip_processed and not number
+                                            else ({}, {}))
+    left_for_later = []  # [True] - the current file must be tried again when the run is resumed
+    settled_merges = set()
+    renamed_now = []
+    removed_now = []
+
+    def remember_rename(old_path, new_path):
+        current_to_orig[fs.norm_key(new_path)] = old_path
+        if fs.norm_key(new_path) != fs.norm_key(old_path):
+            current_to_orig.pop(fs.norm_key(old_path), None)
+        renamed_now.append([new_path, old_path])
+
+    def delete_loser(idx, path, entry, record):
+        """Delete the file that lost a merge. This cannot be undone: no copy is made."""
+        if preview:
+            return
+        session.write_intent({'index': idx, 'kind': 'merge', 'loser': path, 'entry': entry,
+                              'record': record})
+        wal_write_pending(entry)
+        os.remove(path)
+        log_write(entry)
+
+    def settle_intent():
+        """Finish or drop the step that was open when the run was interrupted."""
+        intent = session.intent
+        idx, entry = intent['index'], intent['entry']
+        if intent['kind'] == 'merge':
+            if os.path.exists(intent['loser']):
+                return  # nothing was deleted: the file is processed again
+            log_write(entry)
+            if intent['record'] is not None:
+                records.append(intent['record'])
+                session.write_done(idx, [intent['record']])
+            else:
+                settled_merges.add(idx)
+                removed_paths.add(fs.norm_key(intent['loser']))
+                removed_now.append(intent['loser'])
+            return
+        fs.remove_quietly(intent['tmp'])
+        old_path, new_path = intent['old'], intent['new']
+
+        def is_ready(path):
+            try:
+                with open(path, 'rb') as f:
+                    return hashlib.md5(f.read()).hexdigest() == intent['content_md5']
+            except OSError:
+                return False
+
+        if not is_ready(new_path):
+            if not is_ready(old_path) or os.path.exists(new_path):
+                return  # the file was not changed yet: it is processed again
+            fs.rename_file(old_path, new_path)
+        elif os.path.abspath(old_path) != os.path.abspath(new_path) and is_ready(old_path):
+            # the same file under a name that differs only in case
+            fs.rename_file(old_path, new_path)
+        remember_rename(old_path, new_path)
+        log_write(entry)
+        records.append(intent['record'])
+        session.write_done(idx, [intent['record']], renamed=renamed_now)
+        renamed_now.clear()
+        log(tr('[RESUMED] {src} -> {dst}', src=entry['old_basename'], dst=entry['new_basename']))
+
+    def skip_as_processed(bname):
+        log(tr('[OK] {bname}: already processed by an earlier run', bname=bname))
+        records.append({'src': bname, 'dst': bname, 'status': 'skipped',
+                        'notes': [tr('already processed by an earlier run')],
+                        'in_library': False, 'outside_library': False})
+
+    def process_one(idx, path, last_pass=True):
         bname = os.path.basename(path)
         dir_path = os.path.dirname(path)
         dkey = os.path.normcase(dir_path)
         old_abs = os.path.abspath(path)
-        if mx.norm_key(old_abs) in removed_paths:
-            log(f'[ПРОПУСК] {bname}: файл уже был удалён/заменён при слиянии')
-            continue
+        if fs.norm_key(old_abs) in removed_paths:
+            log(tr('[SKIP] {bname}: the file was already removed or replaced during a merge', bname=bname))
+            return
+        if not os.path.isdir(dir_path):
+            raise RunInterrupted(tr('The folder is unavailable: {folder}. Reconnect the drive and '
+                                    'continue the run.', folder=dir_path))
         if not os.path.isfile(old_abs):
-            log(f'[ПРОПУСК] {bname}: файл уже отсутствует')
-            records.append({'src': bname, 'dst': '', 'status': 'skipped', 'notes': ['файл отсутствует'],
+            log(tr('[SKIP] {bname}: the file no longer exists', bname=bname))
+            records.append({'src': bname, 'dst': '', 'status': 'skipped', 'notes': [tr('file is missing')],
                             'in_library': False, 'outside_library': False})
             reserved.get(dkey, set()).discard(os.path.normcase(bname))
-            continue
+            return
+        if skip_processed and not number:
+            entry = processed_by_path.get(fs.norm_key(old_abs))
+            if entry and entry.get('new_size') == os.path.getsize(old_abs):
+                skip_as_processed(bname)
+                return
         try:
             info = read_mp3_info(old_abs)
         except Exception as e:
-            log(f'[ОШИБКА] {bname}: {e}')
-            records.append({'src': bname, 'dst': '', 'status': 'error', 'notes': [f'ошибка чтения: {e}'],
+            if fs.is_fatal_disk_error(e):
+                os.listdir(dir_path)  # raises and stops the run if the whole drive is gone
+            left_for_later.append(isinstance(e, OSError))
+            log(tr('[ERROR] {bname}: {e}', bname=bname, e=e))
+            records.append({'src': bname, 'dst': '', 'status': 'error', 'notes': [tr('read error: {e}', e=e)],
                             'in_library': False, 'outside_library': False})
             reserved.get(dkey, set()).discard(os.path.normcase(bname))
-            continue
+            return
 
         audio_md5 = hashlib.md5(info['audio']).hexdigest()
         old_size = len(info['raw'])
-        in_roots = mx.is_under_any_root(old_abs, library_roots)
-        in_library = mixxx.is_in_library(old_abs)
-        outside_library = not in_roots
+        if skip_processed and not number and any(
+                e.get('audio_md5') == audio_md5 for e in processed_by_name.get((bname.lower(), old_size), [])):
+            skip_as_processed(bname)  # the folder was moved after that run
+            return
+        in_roots = fs.is_under_any_root(old_abs, library_roots)
+        in_library = library.is_in_library(old_abs)
+        outside_library = bool(library.name) and not in_roots
 
-        # Файл уже в базе, но папка вне корня библиотеки — пропускаем (нельзя менять путь вне рабочей папки).
+        # The file is in the database but its folder is outside the library root: skip it (its path must not change outside the working folder).
         if outside_library and in_library:
-            note = ('файл уже есть в базе Mixxx, а папка вне корня библиотеки — пропущен; '
-                    'переместите его в рабочую папку и стандартизируйте там')
-            log(f'[ПРОПУСК] {bname}: {note}')
+            note = (tr('the file is already in the Mixxx database but its folder is outside the '
+                       'library root, so it was skipped; move it to the working folder and '
+                       'standardize it there'))
+            log(tr('[SKIP] {bname}: {note}', bname=bname, note=note))
             records.append({'src': bname, 'dst': '', 'status': 'check', 'notes': [note],
                             'in_library': True, 'outside_library': True})
-            continue
+            return
 
         title = clean_text(info['title'])
         artist = clean_text(info['artist'])
@@ -1214,27 +1465,31 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         track = clean_text(info['track'])
         disc = clean_text(info['disc'])
         notes = []
+        needs_check = False
         if outside_library and not in_library:
-            notes.append('файл вне корня библиотеки и ещё не в базе — будет добавлен Mixxx как новый')
+            notes.append(tr('the file is outside the library root and not in the database yet; '
+                            'Mixxx will add it as new'))
         fields_for_skip = {'album_clean': album, 'year': year, 'genre_clean': genre, 'track': track}
 
         if not title or not artist:
-            notes.append('не распознаны название/исполнитель')
-            log(f'[ПРОВЕРИТЬ] {bname}: ' + '; '.join(notes))
+            notes.append(tr('title/artist not recognized'))
+            log(tr('[REVIEW] {bname}: ', bname=bname) + '; '.join(notes))
             records.append({'src': bname, 'dst': '', 'status': 'check', 'notes': notes,
                             'in_library': in_library, 'outside_library': outside_library})
-            continue
+            return
 
         normalized_artist = artist_case(artist)
         if normalized_artist != artist:
-            notes.append(f'исполнитель (Title Case): «{artist}» → «{normalized_artist}»')
+            notes.append(tr('artist (Title Case): “{artist}” → “{normalized_artist}”',
+                            artist=artist, normalized_artist=normalized_artist))
             artist = normalized_artist
 
         fields_for_skip.update({'artist_clean': artist, 'title_clean': title})
 
         normalized_title = title_case(title)
         if normalized_title != title:
-            notes.append(f'название (Title Case): «{title}» → «{normalized_title}»')
+            notes.append(tr('title (Title Case): “{title}” → “{normalized_title}”',
+                            title=title, normalized_title=normalized_title))
             title = normalized_title
 
         fields_for_skip.update({'artist_clean': artist, 'title_clean': title})
@@ -1247,17 +1502,25 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         cover_stub = apic_is_stub(info['apic'])
         need_online = online and (album_junk or album_comp or not year or not genre_raw or cover_missing or cover_stub)
         if already_standard(info, fields_for_skip, base_name, num_val):
-            log(f'[OK] {bname} — уже по стандарту')
+            log(tr('[OK] {bname}: already standard', bname=bname))
             records.append({'src': bname, 'dst': bname, 'status': 'skipped', 'notes': [],
                             'in_library': in_library, 'outside_library': outside_library})
-            continue
+            return
 
         cand = None
         if need_online and resolver is not None:
             try:
-                cand = resolver.lookup(artist, title, info['duration'], album if not album_junk else '')
+                query = (artist, title, info['duration'], album if not album_junk else '')
+                if query not in resolver.lookup_cache:  # a postponed conflict asks twice
+                    resolver.lookup_cache = {query: resolver.lookup(*query)}
+                cand = resolver.lookup_cache[query]
+                if cand is None and resolver.offline:
+                    resolver.lookup_cache.clear()
+                    notes.append(tr('online lookup skipped: no connection'))
+                    needs_check = True
             except Exception as e:
-                notes.append(f'поиск в сети не удался: {e}')
+                notes.append(tr('online lookup failed: {e}', e=e))
+                needs_check = True
                 cand = None
 
         new_album, new_year = album, year
@@ -1266,18 +1529,19 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
             if cand.get('artist'):
                 new_artist = canonical_artist(artist, cand.get('artist'))
                 if new_artist != artist:
-                    notes.append(f'исполнитель: «{artist}» → «{new_artist}»')
+                    notes.append(tr('artist: “{artist}” → “{new_artist}”', artist=artist, new_artist=new_artist))
                     artist = new_artist
             c_album = clean_text(cand.get('album', ''))
             c_year = cand.get('year', '') if re.match(r'^\d{4}$', cand.get('year', '') or '') else ''
             if album_junk or album_comp:
                 if c_album:
                     if c_album != new_album:
-                        notes.append(f'альбом: «{new_album or "—"}» → «{c_album}»')
+                        notes.append(tr('album: “{new_album}” → “{c_album}”',
+                                        new_album=new_album or '—', c_album=c_album))
                     new_album = c_album
                     if c_year:
                         if c_year != new_year and new_year:
-                            notes.append(f'год: {new_year} → {c_year}')
+                            notes.append(tr('year: {new_year} → {c_year}', new_year=new_year, c_year=c_year))
                         new_year = c_year
             else:
                 if not new_year and c_year:
@@ -1288,24 +1552,26 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         fields_for_skip.update({'artist_clean': artist, 'title_clean': title})
         if (title == clean_text(info['title']) and artist == clean_text(info['artist'])
                 and already_standard(info, fields_for_skip, base_name, num_val)):
-            log(f'[OK] {bname} — уже по стандарту')
+            log(tr('[OK] {bname}: already standard', bname=bname))
             records.append({'src': bname, 'dst': bname, 'status': 'skipped', 'notes': [],
                             'in_library': in_library, 'outside_library': outside_library})
-            continue
+            return
 
         if not genre:
             genre = guess_genre(artist, new_album, title)
-            notes.append(f'жанр определён автоматически: {genre}')
+            notes.append(tr('genre detected automatically: {genre}', genre=genre))
 
         base_name = sanitize_name(f'{artist} - {title}.mp3')
 
         if not new_year:
-            notes.append('не определён год')
+            notes.append(tr('year not determined'))
+            needs_check = True
         if is_junk_album(new_album):
             new_album = ''
-            notes.append('не определён альбом')
+            notes.append(tr('album not determined'))
+            needs_check = True
 
-        # обложка
+        # cover
         new_cover_body = None
         if info['apic'] is not None:
             new_cover_body = info['apic']['body']
@@ -1322,19 +1588,21 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
             else:
                 if cover_stub:
                     new_cover_body = None
-                    notes.append('обложка-заглушка заменена не была (не скачалась)')
+                    notes.append(tr('the placeholder cover was not replaced (download failed)'))
         elif cover_stub:
             new_cover_body = None
             if not online:
-                notes.append('обложка-заглушка удалена (поиск в сети отключён)')
+                notes.append(tr('the placeholder cover was removed (online lookup is off)'))
             else:
-                notes.append('обложка-заглушка удалена (новая не найдена)')
+                notes.append(tr('the placeholder cover was removed (no new one found)'))
 
-        # латиница вместо кириллицы
+        # Latin script instead of Cyrillic
         has_cyr_title = bool(re.search(r'[а-яё]', title.lower()))
         has_cyr_artist = bool(re.search(r'[а-яё]', artist.lower()))
         if not has_cyr_title and not has_cyr_artist and re.search(r'[а-яё]', bname.lower()):
-            notes.append('название/исполнитель латиницей, а имя файла по-русски — похоже на транслит')
+            notes.append(tr('title/artist are in Latin script but the file name is in Cyrillic: '
+                            'looks like a transliteration'))
+            needs_check = True
 
         # TRCK
         if number:
@@ -1342,15 +1610,19 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         else:
             new_track = track
 
-        # имя и проверка конфликта
+        # name and conflict check
         want_name = f'{num_val}. {base_name}' if number else base_name
         reserved_dir = reserved.setdefault(dkey, set())
         reserved_dir.discard(os.path.normcase(bname))
         conflict_action = ''
+        if idx in settled_merges:  # the losing file was deleted just before the interruption
+            conflict_action = 'merged_current'
+            notes.append(tr('merge: kept the current file, the existing one was '
+                            'deleted'))
         final_name = None
         occupied_path = os.path.join(dir_path, want_name)
         same_name = os.path.normcase(want_name) == os.path.normcase(bname)
-        occupied = os.path.exists(occupied_path) and mx.norm_key(occupied_path) != mx.norm_key(old_abs)
+        occupied = os.path.exists(occupied_path) and fs.norm_key(occupied_path) != fs.norm_key(old_abs)
         if (not same_name) and occupied:
             existing_path = occupied_path
             ex_info = None
@@ -1363,7 +1635,7 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                 ex_error = str(e)
             ex_orig = db_original_for(existing_path)
             ctx = {
-                'want_name': want_name,
+                'want_name': want_name, 'library': library.name,
                 'current': make_side(old_abs, info=info, audio_md5=audio_md5),
                 'existing': make_side(existing_path, info=ex_info, audio_md5=ex_md5, error=ex_error),
             }
@@ -1375,82 +1647,78 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                                 if prefer_cued and not ex_error else None)
             if automatic_winner:
                 decision = {'action': 'merge', 'winner': automatic_winner}
-                kept = 'текущий файл A' if automatic_winner == 'current' else 'существующий файл B'
-                log(f'[АВТОКОНФЛИКТ] {bname} -> {want_name}: метки есть только у одной стороны; '
-                    f'оставлен {kept}')
+                kept = tr('current file A') if automatic_winner == 'current' else tr('existing file B')
+                log(tr('[AUTO CONFLICT] {bname} -> {want_name}: cues {ours} (A) and {theirs} (B); kept {kept}',
+                       bname=bname, want_name=want_name, kept=kept, ours=user_cue_count(ctx['current']),
+                       theirs=user_cue_count(ctx['existing'])))
             elif preview or conflict_resolver is None:
                 decision = {'action': 'keep_both'}
+            elif not last_pass:
+                reserved_dir.add(os.path.normcase(bname))
+                raise _Postponed()
             else:
                 try:
                     decision = conflict_resolver(ctx)
                 except Exception as e:
-                    log(f'Ошибка окна конфликта: {e}')
+                    log(tr('Conflict window error: {e}', e=e))
                     decision = {'action': 'keep_both'}
             if not decision:
                 decision = {'action': 'keep_both'}
             action = decision.get('action', 'keep_both')
 
-            if action == 'skip':
-                note = 'конфликт имён: пропущено пользователем'
-                log(f'[ПРОПУСК] {bname} -> {want_name}: {note}')
+            if action in ('skip', 'defer'):
+                note = (tr('name conflict: skipped by the user') if action == 'skip' else
+                        tr('name conflict: left for later'))
+                left_for_later.append(action == 'defer')
+                log(tr('[SKIP] {bname} -> {want_name}: {note}', bname=bname, want_name=want_name, note=note))
                 records.append({'src': bname, 'dst': '', 'status': 'check', 'notes': [note],
                                 'conflict_text': ctx_text, 'in_library': in_library,
                                 'outside_library': outside_library})
                 reserved_dir.add(os.path.normcase(bname))
-                continue
+                return
 
             if action == 'merge':
                 winner = decision.get('winner')
                 if winner not in ('current', 'existing'):
                     winner = 'existing'
                 if winner == 'existing':
-                    # проигрывает текущий файл
-                    loser_orig = old_abs
-                    wal_write_pending({
-                        'action': 'merged_away',
-                        'old_path': mx.to_db_path(loser_orig),
-                        'new_path': '',
-                        'merged_into': mx.to_db_path(existing_path),
-                        'old_basename': bname,
-                        'new_basename': os.path.basename(existing_path),
-                        'audio_md5': audio_md5,
-                        'old_size': old_size,
-                        'new_size': old_size,
-                        'status': 'pending',
-                        'in_library': in_library,
-                        'outside_library': outside_library,
-                        'path_changed': False,
-                        'notes': ['слияние: оставлен существующий файл B']
-                    })
+                    # the current file loses
+                    entry = {'action': 'merged_away', 'old_path': fs.to_db_path(old_abs),
+                             'new_path': '', 'merged_into': fs.to_db_path(existing_path),
+                             'old_basename': bname, 'new_basename': os.path.basename(existing_path),
+                             'audio_md5': audio_md5, 'old_size': old_size, 'new_size': old_size,
+                             'status': 'merged', 'in_library': in_library,
+                             'outside_library': outside_library, 'path_changed': False,
+                             'cue_preference': bool(automatic_winner),
+                             'loser_cues': user_cue_count(ctx['current']),
+                             'confirmed': not automatic_winner,
+                             'notes': [tr('merge: kept existing file B')]}
+                    record = {'src': bname, 'dst': os.path.basename(existing_path), 'status': 'merged',
+                              'notes': [tr('merge: kept file B ({basename}); file A was '
+                                           'deleted',
+                                           basename=os.path.basename(existing_path))],
+                              'conflict_text': ctx_text, 'in_library': in_library,
+                              'outside_library': outside_library}
                     try:
-                        if not preview:
-                            _copy_loser_to_backup(old_abs, backup_root)
-                            os.remove(old_abs)
+                        delete_loser(idx, old_abs, entry, record)
                     except Exception as e:
-                        note = f'не удалось удалить проигравший файл: {e}'
-                        log(f'[ОШИБКА] {bname}: {note}')
+                        if fs.is_fatal_disk_error(e):
+                            raise
+                        left_for_later.append(isinstance(e, OSError))
+                        note = tr('could not delete the losing file: {e}', e=e)
+                        log(tr('[ERROR] {bname}: {note}', bname=bname, note=note))
                         records.append({'src': bname, 'dst': '', 'status': 'error', 'notes': [note],
                                         'in_library': in_library, 'outside_library': outside_library})
                         reserved_dir.add(os.path.normcase(bname))
-                        continue
-                    log_write({'action': 'merged_away', 'old_path': mx.to_db_path(loser_orig),
-                               'new_path': '', 'merged_into': mx.to_db_path(existing_path),
-                               'old_basename': bname, 'new_basename': os.path.basename(existing_path),
-                               'audio_md5': audio_md5, 'old_size': old_size, 'new_size': old_size,
-                               'status': 'merged', 'in_library': in_library,
-                               'outside_library': outside_library, 'path_changed': False,
-                               'notes': ['слияние: оставлен существующий файл B']})
-                    log(f'[СЛИЯНИЕ] {bname}: оставлен существующий файл {os.path.basename(existing_path)}; '
-                        f'текущий удалён (бэкап есть)')
-                    records.append({'src': bname, 'dst': os.path.basename(existing_path), 'status': 'merged',
-                                    'notes': [f'слияние: оставлен файл B ({os.path.basename(existing_path)}); '
-                                              f'файл A удалён после бэкапа'],
-                                    'conflict_text': ctx_text, 'in_library': in_library,
-                                    'outside_library': outside_library})
+                        return
+                    log(tr('[MERGE] {bname}: kept existing file {basename}; the current file was '
+                           'deleted',
+                           bname=bname, basename=os.path.basename(existing_path)))
+                    records.append(record)
                     reserved.get(dkey, set()).discard(os.path.normcase(bname))
-                    continue
+                    return
                 else:
-                    # winner == 'current': проигрывает существующий файл
+                    # winner == 'current': the existing file loses
                     loser_path = existing_path
                     loser_orig = ex_orig
                     loser_size = 0
@@ -1458,58 +1726,48 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                         loser_size = os.path.getsize(loser_path)
                     except OSError:
                         pass
-                    wal_write_pending({
-                        'action': 'merged_away',
-                        'old_path': mx.to_db_path(loser_orig),
-                        'new_path': '',
-                        'merged_into': mx.to_db_path(occupied_path),
-                        'old_basename': os.path.basename(loser_path),
-                        'new_basename': want_name,
-                        'audio_md5': ex_md5,
-                        'old_size': loser_size,
-                        'new_size': loser_size,
-                        'status': 'pending',
-                        'in_library': bool(ctx['existing'].get('in_db')),
-                        'outside_library': False,
-                        'path_changed': False,
-                        'notes': ['слияние: оставлен текущий файл A']
-                    })
+                    entry = {'action': 'merged_away', 'old_path': fs.to_db_path(loser_orig),
+                             'new_path': '', 'merged_into': fs.to_db_path(occupied_path),
+                             'old_basename': os.path.basename(loser_path), 'new_basename': want_name,
+                             'audio_md5': ex_md5, 'old_size': loser_size, 'new_size': loser_size,
+                             'status': 'merged', 'in_library': bool(ctx['existing'].get('in_db')),
+                             'outside_library': False, 'path_changed': False,
+                             'cue_preference': bool(automatic_winner),
+                             'loser_cues': user_cue_count(ctx['existing']),
+                             'confirmed': not automatic_winner,
+                             'notes': [tr('merge: kept current file A')]}
                     try:
-                        if not preview:
-                            _copy_loser_to_backup(loser_path, backup_root)
-                            os.remove(loser_path)
+                        delete_loser(idx, loser_path, entry, None)
                     except Exception as e:
-                        note = f'не удалось удалить существующий файл при слиянии: {e}'
-                        log(f'[ОШИБКА] {bname}: {note}')
+                        if fs.is_fatal_disk_error(e):
+                            raise
+                        left_for_later.append(isinstance(e, OSError))
+                        note = tr('could not delete the existing file during the merge: {e}', e=e)
+                        log(tr('[ERROR] {bname}: {note}', bname=bname, note=note))
                         records.append({'src': bname, 'dst': '', 'status': 'error', 'notes': [note],
                                         'in_library': in_library, 'outside_library': outside_library})
                         reserved_dir.add(os.path.normcase(bname))
-                        continue
-                    log_write({'action': 'merged_away', 'old_path': mx.to_db_path(loser_orig),
-                               'new_path': '', 'merged_into': mx.to_db_path(occupied_path),
-                               'old_basename': os.path.basename(loser_path), 'new_basename': want_name,
-                               'audio_md5': ex_md5, 'old_size': loser_size, 'new_size': loser_size,
-                               'status': 'merged', 'in_library': bool(ctx['existing'].get('in_db')),
-                               'outside_library': False, 'path_changed': False,
-                               'notes': ['слияние: оставлен текущий файл A']})
-                    log(f'[СЛИЯНИЕ] {bname}: существующий файл {os.path.basename(existing_path)} удалён '
-                        f'(бэкап есть); текущий файл получит имя {want_name}')
-                    removed_paths.add(mx.norm_key(existing_path))
-                    current_to_orig.pop(mx.norm_key(existing_path), None)
+                        return
+                    log(tr('[MERGE] {bname}: existing file {basename} was deleted; the current file will be named {want_name}',
+                           bname=bname, basename=os.path.basename(existing_path), want_name=want_name))
+                    removed_paths.add(fs.norm_key(existing_path))
+                    removed_now.append(existing_path)
+                    current_to_orig.pop(fs.norm_key(existing_path), None)
                     conflict_action = 'merged_current'
-                    notes.append('слияние: оставлен текущий файл, существующий удалён (бэкап есть)')
+                    notes.append(tr('merge: kept the current file, the existing one was '
+                                    'deleted'))
                     final_name = want_name
                     reserved_dir.add(os.path.normcase(final_name))
 
         if final_name is None:
             final_name = unique_name(want_name, new_year, reserved_dir, dir_path, bname)
             if final_name != want_name:
-                notes.append(f'имя уточнено от совпадения: {final_name}')
+                notes.append(tr('name adjusted to avoid a clash: {final_name}', final_name=final_name))
                 if not conflict_action:
                     conflict_action = 'keep_both'
             reserved_dir.add(os.path.normcase(final_name))
 
-        # теги
+        # tags
         frames = [make_text('TIT2', title), make_text('TPE1', artist)]
         if new_track:
             frames.append(make_text('TRCK', new_track))
@@ -1530,95 +1788,124 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
         new_bytes = tag + info['audio']
         md5_after = hashlib.md5(new_bytes[len(tag):]).hexdigest()
         if audio_md5 != md5_after:
-            raise RuntimeError('внутренняя ошибка: аудио изменилось')
+            raise RuntimeError(tr('internal error: the audio changed'))
 
         dst = os.path.join(dir_path, final_name)
-        check_needed = any(x in ' '.join(notes) for x in ('не определён', 'не распознаны', 'транслит', 'не удался'))
-        status = 'check' if check_needed else 'updated'
+        status = 'check' if needs_check else 'updated'
         rec = {'src': bname, 'dst': final_name, 'status': status, 'notes': notes,
                'title': title, 'artist': artist, 'album': new_album, 'year': new_year, 'genre': genre,
                'track': new_track, 'in_library': in_library, 'outside_library': outside_library,
                'action': conflict_action}
+        if not preview:
+            fs.require_space(dir_path, len(new_bytes))
+            entry = {'action': 'rename', 'old_path': fs.to_db_path(old_abs), 'new_path': fs.to_db_path(dst),
+                     'old_basename': bname, 'new_basename': final_name, 'audio_md5': audio_md5,
+                     'old_size': old_size, 'new_size': len(new_bytes), 'status': status,
+                     'in_library': in_library, 'outside_library': outside_library,
+                     'path_changed': os.path.abspath(dst) != os.path.abspath(old_abs),
+                     'conflict': conflict_action, 'notes': notes}
+            tmp = fs.temp_path_beside(old_abs)
+            session.write_intent({'index': idx, 'kind': 'rename', 'old': old_abs, 'new': dst, 'tmp': tmp,
+                                  'content_md5': hashlib.md5(new_bytes).hexdigest(),
+                                  'entry': entry, 'record': rec})
+            wal_write_pending(entry)
+            fs.write_file_atomic(old_abs, new_bytes, tmp)
+            if os.path.abspath(dst) != os.path.abspath(old_abs):
+                fs.rename_file(old_abs, dst)
+            remember_rename(old_abs, dst)
+            log_write(entry)
         records.append(rec)
-        if check_needed:
-            log(f'[ПРОВЕРИТЬ] {bname} -> {final_name}: ' + '; '.join(notes))
+        if needs_check:
+            log(tr('[REVIEW] {bname} -> {final_name}: ', bname=bname, final_name=final_name) + '; '.join(notes))
         else:
-            log(f'[OK] {bname} -> {final_name}' + (f' | {new_album}, {new_year}, {genre}' if new_album or new_year else ''))
-        if preview:
-            continue
-        # бэкап (для выбранных файлов вне общей папки — без выхода за backup_root)
-        try:
-            rel = os.path.relpath(dir_path, folder)
-        except ValueError:
-            rel = ''
-        if not rel or rel == '.' or rel.startswith('..') or os.path.isabs(rel):
-            backup_dir = backup_root
-        else:
-            backup_dir = os.path.join(backup_root, rel)
-        os.makedirs(backup_dir, exist_ok=True)
-        bak = os.path.join(backup_dir, bname)
-        if not os.path.exists(bak):
-            shutil.copy2(old_abs, bak)
-        wal_write_pending({
-            'action': 'rename',
-            'old_path': mx.to_db_path(old_abs),
-            'new_path': mx.to_db_path(dst),
-            'old_basename': bname,
-            'new_basename': final_name,
-            'audio_md5': audio_md5,
-            'old_size': old_size,
-            'new_size': old_size,
-            'status': status,
-            'in_library': in_library,
-            'outside_library': outside_library,
-            'path_changed': os.path.abspath(dst) != os.path.abspath(old_abs),
-            'conflict': conflict_action,
-            'notes': notes
-        })
-        tmp = old_abs + '.tmp'
-        with open(tmp, 'wb') as f:
-            f.write(new_bytes)
-        os.replace(tmp, old_abs)
-        if os.path.abspath(dst) != os.path.abspath(old_abs):
-            os.rename(old_abs, dst)
-        current_to_orig[mx.norm_key(dst)] = old_abs
-        if mx.norm_key(dst) != mx.norm_key(old_abs):
-            current_to_orig.pop(mx.norm_key(old_abs), None)
-        try:
-            new_size = os.path.getsize(dst)
-        except OSError:
-            new_size = len(new_bytes)
-        log_write({'action': 'rename', 'old_path': mx.to_db_path(old_abs), 'new_path': mx.to_db_path(dst),
-                   'old_basename': bname, 'new_basename': final_name, 'audio_md5': audio_md5,
-                   'old_size': old_size, 'new_size': new_size, 'status': status,
-                   'in_library': in_library, 'outside_library': outside_library,
-                   'path_changed': os.path.abspath(dst) != os.path.abspath(old_abs),
-                   'conflict': conflict_action, 'notes': notes})
+            log(f'[OK] {bname} -> {final_name}'
+                + (f' | {new_album}, {new_year}, {genre}' if new_album or new_year else ''))
+
+    try:
+        if resumed:
+            for entry in session.done.values():
+                records.extend(entry.get('records') or [])
+                for new_path, old_path in entry.get('renamed') or []:
+                    current_to_orig[fs.norm_key(new_path)] = old_path
+                removed_paths.update(fs.norm_key(p) for p in entry.get('removed') or [])
+            log(tr('Continuing the interrupted run: {done} of {total} files are already done',
+                   done=len(session.done), total=n))
+            if session.intent:
+                settle_intent()
+        queue = [(idx, path, not conflicts_last) for idx, path in enumerate(files, 1)
+                 if session is None or idx not in session.done]
+        finished = n - len(queue)
+        while queue:
+            idx, path, last_pass = queue.pop(0)
+            if progress:
+                progress(finished, n)
+            if observer:
+                observer(dict(_count(records), file=path, done=finished, total=n))
+            if should_stop():
+                raise RunInterrupted(tr('Stopped. The run can be continued later from the same file.'))
+            if not preview:
+                library.check_still_ready()
+            first = len(records)
+            left_for_later.clear()
+            try:
+                process_one(idx, path, last_pass)
+            except _Postponed:
+                log(tr('[CONFLICT] {bname}: the question is left for the end of the run',
+                       bname=os.path.basename(path)))
+                queue.append((idx, path, True))
+                continue
+            except Exception as ex:
+                if fs.is_fatal_disk_error(ex):
+                    raise
+                # one locked or damaged file must not stop the whole run
+                left_for_later.append(isinstance(ex, OSError))
+                bname = os.path.basename(path)
+                log(tr('[ERROR] {bname}: {e}', bname=bname, e=ex))
+                records[first:] = [{'src': bname, 'dst': '', 'status': 'error', 'notes': [str(ex)],
+                                    'in_library': False, 'outside_library': False}]
+                reserved.setdefault(os.path.normcase(os.path.dirname(path)), set()).add(os.path.normcase(bname))
+            finished += 1
+            if session is not None:
+                session.write_done(idx, records[first:], renamed=renamed_now, removed=removed_now,
+                                   retry=any(left_for_later))
+            renamed_now.clear()
+            removed_now.clear()
+        if session is not None and keep_session:
+            session.write_stage('db')
+    except OSError as ex:
+        session.release()
+        raise RunInterrupted(tr('The run stopped: {ex}. No file was damaged. Free up disk space or '
+                                'reconnect the drive, then continue the run.', ex=ex))
+    except BaseException:
+        if session is not None:
+            session.release()
+        raise
 
     if progress:
         progress(n, n)
-    updated = sum(1 for r in records if r['status'] == 'updated')
-    check = sum(1 for r in records if r['status'] == 'check')
-    skipped = sum(1 for r in records if r['status'] == 'skipped')
-    errors = sum(1 for r in records if r['status'] == 'error')
-    merged = sum(1 for r in records if r['status'] == 'merged' or 'слияние' in ' '.join(r.get('notes') or []))
-    summary = {'folder': folder, 'total': n, 'updated': updated, 'skipped': skipped, 'check': check,
-               'errors': errors, 'merged': merged, 'backup': backup_root, 'report': report_path,
-               'records': records}
+    later = len(session.left_for_later) if session is not None else 0
+    summary = dict(_count(records), folder=folder, total=n, later=later, report_dir=report_dir,
+                   report=report_path, records=records)
+    updated, check, skipped = summary['updated'], summary['check'], summary['skipped']
+    errors, merged = summary['errors'], summary['merged']
     log('—' * 40)
-    log(f'Итого: обработано {updated}, уже по стандарту {skipped}, требуют проверки {check}, '
-        f'слито {merged}, ошибок {errors}')
-    if backup_root:
-        log(f'Резервная копия: {backup_root}')
+    log(tr('Total: processed {updated}, already standard {skipped}, need review {check}, merged '
+           '{merged}, errors {errors}',
+           updated=updated, skipped=skipped, check=check, merged=merged, errors=errors))
+    if later:
+        log(tr('Left for later: {later}. Continue the run to process these files again.', later=later))
+    if report_dir:
+        log(tr('Report: {report}', report=report_path))
     if report_path:
         try:
-            lines = [f'Стандартизировать имена — отчёт {time.strftime("%d.%m.%Y %H:%M:%S")}',
-                     f'Папка: {folder}',
-                     f'Обработано: {updated}; уже по стандарту: {skipped}; требуют проверки: {check}; '
-                     f'слито: {merged}; ошибок: {errors}',
-                     f'Резервная копия: {backup_root}', '']
+            lines = [tr('Standardize names: report {time}', time=time.strftime('%d.%m.%Y %H:%M:%S')),
+                     tr('Folder: {folder}', folder=folder),
+                     tr('Processed: {updated}; already standard: {skipped}; need review: {check}; '
+                        'merged: {merged}; errors: {errors}',
+                        updated=updated, skipped=skipped, check=check, merged=merged, errors=errors),
+                     '']
             check_recs = [r for r in records if r['status'] == 'check']
-            lines.append('=== ТРЕБУЮТ ПРОВЕРКИ ===')
+            lines.append(tr('=== NEED REVIEW ==='))
             if check_recs:
                 for r in check_recs:
                     lines.append(f"{r['src']} -> {r.get('dst', '')}: " + '; '.join(r.get('notes', [])))
@@ -1626,9 +1913,9 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                         lines.append(r['conflict_text'])
                         lines.append('')
             else:
-                lines.append('нет')
+                lines.append(tr('none'))
             lines.append('')
-            lines.append('=== ИЗМЕНЕНИЯ ===')
+            lines.append(tr('=== CHANGES ==='))
             for r in records:
                 if r['status'] in ('updated', 'check', 'merged'):
                     lines.append(f"{r['src']} -> {r.get('dst', '')}" + (f" [{r.get('status')}]" if r['status'] == 'merged' else ''))
@@ -1638,13 +1925,14 @@ def process_folder(folder, recursive=False, number=False, online=True, preview=F
                     if r.get('notes'):
                         lines.append('    ' + '; '.join(r['notes']))
                 elif r['status'] == 'error':
-                    lines.append(f"{r['src']}: ОШИБКА " + '; '.join(r.get('notes', [])))
+                    lines.append(tr('{src}: ERROR ', src=r['src']) + '; '.join(r.get('notes', [])))
             with open(report_path, 'w', encoding='utf-8-sig') as f:
                 f.write('\n'.join(lines))
         except Exception as e:
-            log(f'Не удалось записать отчёт: {e}')
-    try:
-        mixxx.close()
-    except Exception:
-        pass
+            log(tr('Could not write the report: {e}', e=e))
+    if session is not None:
+        if keep_session:
+            summary['session'] = session
+        else:
+            session.finish()
     return summary

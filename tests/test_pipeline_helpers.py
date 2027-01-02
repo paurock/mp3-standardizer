@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Тесты вспомогательных функций пайплайна и итоговых кодов возврата."""
+"""Tests of pipeline helpers and exit codes."""
 import os
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ['MP3STANDARDIZER_LANG'] = 'en'  # expected texts are in English
 
 from mp3standardizer.core import pipeline as pipe  # noqa: E402
 
@@ -59,10 +60,10 @@ class PayloadTests(unittest.TestCase):
             {'std': {'errors': 0, 'check': 0}, 'do_db': True, 'db_result': {'integrity': 'ok'}}), 0)
 
     def test_summary_text(self):
-        payload = {'std': {'updated': 2, 'skipped': 1, 'check': 0, 'errors': 0, 'backup': 'B'},
+        payload = {'std': {'updated': 2, 'skipped': 1, 'check': 0, 'errors': 0, 'report': 'B'},
                    'do_db': False}
         text = pipe.format_payload_summary(payload)
-        self.assertIn('обработано 2', text)
+        self.assertIn('processed 2', text)
         self.assertIn('B', text)
 
         payload = {'std': {'updated': 1, 'skipped': 0, 'check': 0, 'errors': 0},
@@ -70,11 +71,11 @@ class PayloadTests(unittest.TestCase):
                                                 'integrity': 'ok', 'backup': 'db.bak'},
                    'plan_counts': {'conflicts': 0, 'not_found': 0}}
         text = pipe.format_payload_summary(payload)
-        self.assertIn('База Mixxx: обновлено путей 1', text)
+        self.assertIn('Mixxx database: paths updated 1', text)
         self.assertIn('db.bak', text)
 
-        payload = {'std': {'updated': 1}, 'do_db': True, 'db_error': 'Mixxx запущен'}
-        self.assertIn('не обновлена', pipe.format_payload_summary(payload))
+        payload = {'std': {'updated': 1}, 'do_db': True, 'db_error': 'Mixxx is running'}
+        self.assertIn('not updated', pipe.format_payload_summary(payload))
 
 
 if __name__ == '__main__':

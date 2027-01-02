@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Тесты командной строки (mp3standardizer.cli) без графического интерфейса."""
+"""Command-line tests (mp3standardizer.cli) without a graphical interface."""
 import io
 import json
 import os
@@ -10,6 +10,7 @@ from contextlib import redirect_stdout, redirect_stderr
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ['MP3STANDARDIZER_LANG'] = 'en'  # expected texts are in English
 
 from mp3standardizer import cli  # noqa: E402
 
@@ -41,13 +42,13 @@ class CliTests(unittest.TestCase):
     def test_standardize_requires_existing_paths(self):
         code, _out, err = _run(['standardize', os.path.join(tempfile.gettempdir(), 'no-such-folder-xyz')])
         self.assertEqual(code, cli.EXIT_USAGE)
-        self.assertIn('Укажите папку', err)
+        self.assertIn('Specify a folder', err)
 
     def test_update_db_missing_db(self):
         missing = os.path.join(tempfile.gettempdir(), 'no-such-mixxx-xyz.sqlite')
         code, out, err = _run(['update-db', '--db', missing, '--log', missing, '--json'])
         self.assertEqual(code, cli.EXIT_ERROR)
-        self.assertIn('не найдена', err)
+        self.assertIn('not found', err)
 
     def test_update_db_missing_log(self):
         with tempfile.TemporaryDirectory() as d:
@@ -72,7 +73,7 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             code, _out, err = _run(['run', d, '--no-db'])
             self.assertEqual(code, cli.EXIT_USAGE)
-            self.assertIn('Не найдено', err)
+            self.assertIn('No MP3 files found', err)
 
 
 if __name__ == '__main__':

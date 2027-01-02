@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Пользовательские настройки (settings.json): последняя папка и т.п.
+"""User settings (settings.json): last folder, language, etc.
 
-Файл лежит в папке данных приложения (см. mp3standardizer.core.paths.app_data_dir).
+The file is in the application data folder (see mp3standardizer.core.paths.app_data_dir).
 """
 import json
 import os

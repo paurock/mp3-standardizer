@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Совместимый модуль: код переехал в mp3standardizer.core.mixxx и mp3standardizer.core.paths.
+"""Compatibility module: the code moved to mp3standardizer.core.mixxx and mp3standardizer.core.paths.
 
-Новый код должен импортировать напрямую:
+New code should import directly:
   from mp3standardizer.core import mixxx as mx
   from mp3standardizer.core import paths
 
-Здесь оставлены прежние имена для старых скриптов.
+The old names are kept here for old scripts.
 """
 from mp3standardizer.core.mixxx import *  # noqa: F401,F403
 from mp3standardizer.core.mixxx import (  # noqa: F401

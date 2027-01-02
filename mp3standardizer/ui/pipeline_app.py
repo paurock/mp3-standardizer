@@ -1,27 +1,35 @@
 # -*- coding: utf-8 -*-
-"""Пошаговый пайплайн (Tkinter): выбор треков → стандартизация → база Mixxx → итог.
+"""Step-by-step pipeline (Tkinter): choose tracks → standardize → Mixxx database → summary.
 
-Вся бизнес-логика — в mp3standardizer.core (standardize, updater, pipeline).
-Здесь только интерфейс и вызовы ядра из рабочего потока.
+All business logic is in mp3standardizer.core (standardize, updater, pipeline).
+This module holds only the interface and calls the core from a worker thread.
 """
 import os
 import queue
-import sys
 import threading
+import time
 import traceback
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
 from .. import __version__
+from ..core import heal
 from ..core import mixxx as mx
 from ..core import updater as up
 from ..core.pipeline import (collect_folder_mp3s, collect_selected_mp3s, common_folder,
                              run_pipeline)
 from ..core.settings import load_settings, save_settings
-from . import file_picker, theme
+from ..core.session import RunInterrupted, unfinished_sessions
+from ..i18n import N_, tr
+from . import dialogs as messagebox
+from . import file_picker, single_instance, theme
 from .conflict_dialog import show_conflict_dialog
+from .heal_dialog import HealDialog
+from .language import LanguageSelector
+from .resume import ask_to_stop
+from .update_dialog import maybe_show_update
 
-STEPS = ('Выбор треков', 'Список треков', 'База Mixxx', 'Готово')
+STEPS = (N_('Select tracks'), N_('Track list'), N_('Mixxx database'), N_('Done'))
 
 
 # --------------------------------------------------------------------------- GUI
@@ -35,6 +43,15 @@ class PipelineApp:
         self.q = queue.Queue()
         self.prefer_cued_var = tk.BooleanVar(
             value=bool(self.settings.get('prefer_cued_conflict', False)))
+        self.skip_var = tk.BooleanVar(value=True)
+        self.recursive_var = tk.BooleanVar(value=False)
+        self.number_var = tk.BooleanVar(value=False)
+        self.online_var = tk.BooleanVar(value=True)
+        self.db_var = tk.BooleanVar(value=True)
+        self.stop_event = threading.Event()
+        self.close_requested = False
+        self.closed = False
+        self.resumable = False
         self.source_type = None          # 'folder' | 'files'
         self.source_folder = ''
         self.selected_files = []
@@ -46,30 +63,50 @@ class PipelineApp:
         self.details_visible = False
         self._tick = 0
 
-        self.root.title(f'Стандартизация MP3 и обновление Mixxx — по шагам · v{__version__}')
         self.root.geometry('1020x680')
         self.root.minsize(840, 600)
         self.root.columnconfigure(0, weight=1)
 
+        self._build()
+        self.root.protocol('WM_DELETE_WINDOW', self._on_close)
+        self.root.after(100, self._poll)
+
+    # ---- interface ----
+
+    def _build(self):
+        self.root.title(tr('Standardize MP3 and update Mixxx, step by step · v{version}', version=__version__))
         self._build_header()
         self._build_steps()
         self._build_nav()
         self._show_step(1)
-        self.root.protocol('WM_DELETE_WINDOW', self._on_close)
-        self.root.after(100, self._poll)
 
-    # ---- интерфейс ----
+    def _rebuild(self):
+        """Redraw the window in another language; the chosen source and options stay."""
+        for child in self.root.winfo_children():
+            child.destroy()
+        self._build()
+        if self.source_type:
+            checked = set(self.checked)
+            if self.source_type == 'files':
+                self.recursive_chk.configure(state='disabled')
+            self._show_source()
+            self.checked = checked
+            for iid in self.iid_to_path:
+                self._refresh_row(iid)
+            self._update_checked_ui()
 
     def _build_header(self):
         header = ttk.Frame(self.root, padding=(14, 10, 14, 6))
         header.grid(row=0, column=0, sticky='ew')
         self.step_labels = []
         for i, name in enumerate(STEPS, 1):
-            lbl = ttk.Label(header, text=f'{i}. {name}', style='Step.TLabel')
+            lbl = ttk.Label(header, text=f'{i}. {tr(name)}', style='Step.TLabel')
             lbl.pack(side='left', padx=(0, 20))
             self.step_labels.append(lbl)
+        self.language = LanguageSelector(header, self._rebuild)
+        self.language.pack(side='right')
         ttk.Separator(self.root, orient='horizontal').grid(row=1, column=0, sticky='new')
-        # содержимое шагов лежит ниже разделителя
+        # the step content is below the separator
         self.container = ttk.Frame(self.root, padding=(14, 10, 14, 6))
         self.container.grid(row=2, column=0, sticky='nsew')
         self.root.rowconfigure(2, weight=1)
@@ -90,63 +127,75 @@ class PipelineApp:
     def _build_step1(self):
         f = self._make_step_frame()
         self.f1 = f
-        ttk.Label(f, text='Шаг 1. Что обработать?', style='Title.TLabel').pack(anchor='w')
+        ttk.Label(f, text=tr('Step 1. What should be processed?'), style='Title.TLabel').pack(anchor='w')
         ttk.Label(
             f,
-            text='Нажмите «Выбрать файлы или папку…» и отметьте один или несколько MP3-файлов '
-                 'либо не отмечайте ничего и нажмите в окне кнопку «Выбрать» — тогда будет взята '
-                 'папка, открытая в этом окне. На следующем шаге появится список треков, '
-                 'где можно снять лишние галочки.',
+            text=tr('Click “Choose files or folder…” and select one or more MP3 files, or select '
+                    'nothing and click “Select” in the dialog to take the folder that is open '
+                    'there. The next step shows the track list, where you can uncheck the tracks '
+                    'you do not need.'),
             wraplength=940, justify='left').pack(anchor='w', pady=(6, 12))
+
+        self.banner = ttk.LabelFrame(f, text=tr('Attention'), padding=10)
+        self.banner_var = tk.StringVar(value='')
+        ttk.Label(self.banner, textvariable=self.banner_var, style='Bold.TLabel', wraplength=900,
+                  justify='left').pack(anchor='w', pady=(0, 8))
+        self.banner_continue = ttk.Button(self.banner, text=tr('Continue'), style='Accent.TButton',
+                                          command=self._continue_run)
+        self.banner_heal = ttk.Button(self.banner, text=tr('Check and heal'), command=self.open_heal)
+        self.banner_forget = ttk.Button(self.banner, text=tr('Start over'), command=self._forget_run)
 
         row = ttk.Frame(f)
         row.pack(anchor='w', pady=(0, 12))
-        ttk.Button(row, text='Выбрать файлы или папку…', style='Accent.TButton',
+        self.source_row = row
+        ttk.Button(row, text=tr('Choose files or folder…'), style='Accent.TButton',
                    command=self._pick_source).pack(side='left')
+        ttk.Button(row, text=tr('Check and heal an interrupted process'),
+                   command=self.open_heal).pack(side='left', padx=(10, 0))
 
-        self.source_var = tk.StringVar(value='Источник не выбран')
+        self.source_var = tk.StringVar(value=tr('No source selected'))
         ttk.Label(f, textvariable=self.source_var, wraplength=940, justify='left').pack(anchor='w')
         self.found_var = tk.StringVar(value='')
         ttk.Label(f, textvariable=self.found_var, style='Bold.TLabel').pack(anchor='w', pady=(4, 12))
 
-        opts = ttk.LabelFrame(f, text='Настройки стандартизации', padding=10)
+        opts = ttk.LabelFrame(f, text=tr('Standardization settings'), padding=10)
         opts.pack(fill='x', anchor='w')
-        self.recursive_var = tk.BooleanVar(value=False)
-        self.number_var = tk.BooleanVar(value=False)
-        self.online_var = tk.BooleanVar(value=True)
         self.recursive_chk = ttk.Checkbutton(
-            opts, text='Включая подпапки (для выбранной папки)',
+            opts, text=tr('Include subfolders (for the selected folder)'),
             variable=self.recursive_var, command=self._on_recursive_toggle)
         self.recursive_chk.grid(row=0, column=0, sticky='w', padx=(0, 20))
         ttk.Checkbutton(
-            opts, text='Нумеровать файлы: 10., 20., 30. … (по времени добавления)',
+            opts, text=tr('Number files: 10., 20., 30. … (by the time they were added)'),
             variable=self.number_var).grid(row=0, column=1, sticky='w')
         ttk.Checkbutton(
-            opts, text='Искать альбом / год / жанр / обложку в Deezer и iTunes',
+            opts, text=tr('Look up album / year / genre / cover in Deezer and iTunes'),
             variable=self.online_var).grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Checkbutton(
-            opts, text='При конфликте автоматически оставлять файл с метками Mixxx',
-            variable=self.prefer_cued_var, command=self._save_conflict_preference
+            opts, text=tr('On a conflict, automatically keep the file with more Mixxx cues (the other one is deleted for good)'),
+            variable=self.prefer_cued_var, command=self._save_preferences
         ).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        ttk.Checkbutton(
+            opts, text=tr('Skip files that an earlier run has already processed'), variable=self.skip_var
+        ).grid(row=3, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Label(
             opts, style='Muted.TLabel', wraplength=900, justify='left',
-            text='Нумерация идёт по выбранным трекам в порядке времени добавления файла. '
-                 'Звук не изменяется — только имя, теги и обложка.').grid(
-            row=3, column=0, columnspan=2, sticky='w', pady=(8, 0))
+            text=tr('Tracks are numbered in the order the files were added. The audio is never '
+                    'changed, only the name, tags and cover.')).grid(
+            row=4, column=0, columnspan=2, sticky='w', pady=(8, 0))
 
     def _build_step2(self):
         f = self._make_step_frame()
         self.f2 = f
-        ttk.Label(f, text='Шаг 2. Список выбранных треков', style='Title.TLabel').pack(anchor='w')
+        ttk.Label(f, text=tr('Step 2. Selected tracks'), style='Title.TLabel').pack(anchor='w')
         ttk.Label(
             f,
-            text='Нажмите на строку, чтобы снять или поставить галочку. Обработаны будут только отмеченные треки.',
+            text=tr('Click a row to check or uncheck it. Only checked tracks will be processed.'),
             wraplength=940, justify='left').pack(anchor='w', pady=(6, 8))
 
         bar = ttk.Frame(f)
         bar.pack(fill='x', pady=(0, 6))
-        ttk.Button(bar, text='Отметить все', command=self._check_all).pack(side='left')
-        ttk.Button(bar, text='Снять все', command=self._uncheck_all).pack(side='left', padx=(8, 0))
+        ttk.Button(bar, text=tr('Check all'), command=self._check_all).pack(side='left')
+        ttk.Button(bar, text=tr('Uncheck all'), command=self._uncheck_all).pack(side='left', padx=(8, 0))
         self.checked_var = tk.StringVar(value='')
         ttk.Label(bar, textvariable=self.checked_var, style='Bold.TLabel').pack(side='right')
 
@@ -158,8 +207,8 @@ class PipelineApp:
             tree_frame, columns=('check', 'name', 'folder'), show='headings',
             selectmode='browse', height=16)
         self.tree.heading('check', text='✓')
-        self.tree.heading('name', text='Файл')
-        self.tree.heading('folder', text='Папка')
+        self.tree.heading('name', text=tr('File'))
+        self.tree.heading('folder', text=tr('Folder'))
         self.tree.column('check', width=44, minwidth=44, stretch=False, anchor='center')
         self.tree.column('name', width=340, minwidth=160, stretch=True, anchor='w')
         self.tree.column('folder', width=500, minwidth=160, stretch=True, anchor='w')
@@ -176,30 +225,28 @@ class PipelineApp:
     def _build_step3(self):
         f = self._make_step_frame()
         self.f3 = f
-        ttk.Label(f, text='Шаг 3. Обновить базу Mixxx? (необязательно)', style='Title.TLabel').pack(anchor='w')
+        ttk.Label(f, text=tr('Step 3. Update the Mixxx database? (optional)'), style='Title.TLabel').pack(anchor='w')
         ttk.Label(
             f,
-            text='Имена и теги будут приведены к стандарту. При желании сразу после этого можно обновить '
-                 'пути и метаданные в базе Mixxx — метки, хоткью, BPM, beatgrid, тональность, рейтинг, '
-                 'комментарии, плейлисты, крейты и история сохранятся. Если галочку снять, база не изменится.',
+            text=tr('Names and tags will be standardized. If you like, paths and metadata in the '
+                    'Mixxx database can be updated right after that. Cues, hotcues, BPM, beatgrid, '
+                    'key, rating, comments, playlists, crates and history are kept. If the box is '
+                    'unchecked, the database does not change.'),
             wraplength=940, justify='left').pack(anchor='w', pady=(6, 12))
 
-        self.db_var = tk.BooleanVar(value=True)
         self.db_chk = ttk.Checkbutton(
-            f, text='После стандартизации обновить пути и метаданные в базе Mixxx',
+            f, text=tr('Update paths and metadata in the Mixxx database after standardization'),
             variable=self.db_var, command=self._on_db_toggle)
         self.db_chk.pack(anchor='w', pady=(0, 10))
 
-        info = ttk.LabelFrame(f, text='База Mixxx и бэкап', padding=10)
+        info = ttk.LabelFrame(f, text=tr('Mixxx database'), padding=10)
         info.pack(fill='x', anchor='w')
         info.columnconfigure(1, weight=1)
         self.db_path_var = tk.StringVar(value=mx.default_mixxx_db())
         self.log_path_var = tk.StringVar(value=mx.default_rename_log())
-        self.backup_preview_var = tk.StringVar(value='')
         rows = [
-            ('База Mixxx:', self.db_path_var),
-            ('Журнал переименований:', self.log_path_var),
-            ('Бэкап базы при изменениях:', self.backup_preview_var),
+            (tr('Mixxx database:'), self.db_path_var),
+            (tr('Rename log:'), self.log_path_var),
         ]
         for r, (label, var) in enumerate(rows):
             ttk.Label(info, text=label).grid(row=r, column=0, sticky='nw', padx=(0, 10), pady=2)
@@ -207,10 +254,10 @@ class PipelineApp:
                 row=r, column=1, sticky='w', pady=2)
         ttk.Label(
             info, style='Muted.TLabel', wraplength=860, justify='left',
-            text='Перед изменением базы бэкап создаётся автоматически; существующие бэкапы не перезаписываются. '
-                 'Обновляются все ещё не применённые изменения из журнала, включая текущий запуск. '
-                 'После обновления выполняется проверка целостности базы.').grid(
-            row=3, column=0, columnspan=2, sticky='w', pady=(8, 0))
+            text=tr('Mixxx must be closed. All log changes that have not been applied yet are applied, '
+                    'including earlier runs. They are written at once and checked; on any problem the '
+                    'database stays as it was. No copy of the database is made.')).grid(
+            row=2, column=0, columnspan=2, sticky='w', pady=(8, 0))
 
         self.mixxx_status_lbl = ttk.Label(f, text='', style='Bold.TLabel', anchor='w', justify='left')
         self.mixxx_status_lbl.pack(anchor='w', pady=(12, 0))
@@ -237,15 +284,23 @@ class PipelineApp:
         self.prog.pack(fill='x', pady=(0, 6))
         self.stage_var = tk.StringVar(value='')
         ttk.Label(self.run_frame, textvariable=self.stage_var).pack(anchor='w')
+        self.counts_var = tk.StringVar(value='')
+        ttk.Label(self.run_frame, textvariable=self.counts_var, style='Bold.TLabel').pack(anchor='w', pady=(4, 0))
         self.run_hint_var = tk.StringVar(value='')
         ttk.Label(
             self.run_frame, textvariable=self.run_hint_var, style='Muted.TLabel',
             wraplength=900, justify='left').pack(anchor='w', pady=(4, 0))
+        self.stop_btn = ttk.Button(self.run_frame, text=tr('Stop after the current file'), command=self._stop_run)
+        self.stop_btn.pack(anchor='w', pady=(10, 0))
         self.run_frame.pack(fill='x', padx=24, pady=(0, 10))
 
+        tools = ttk.Frame(f)
+        tools.pack()
+        self.heal_btn = ttk.Button(tools, text=tr('Check and heal'), command=self.open_heal)
+        self.heal_btn.pack(side='right', padx=(8, 0))
         self.details_btn = ttk.Button(
-            f, text='Показать подробности ▸', command=self._toggle_details, state='disabled')
-        self.details_btn.pack()
+            tools, text=tr('Show details ▸'), command=self._toggle_details, state='disabled')
+        self.details_btn.pack(side='left')
 
         self.details_frame = ttk.Frame(f)
         self.details_frame.rowconfigure(0, weight=1)
@@ -261,12 +316,12 @@ class PipelineApp:
     def _build_nav(self):
         self.nav = ttk.Frame(self.root, padding=(14, 8, 14, 12))
         self.nav.grid(row=3, column=0, sticky='ew')
-        self.back_btn = ttk.Button(self.nav, text='Назад', width=14, command=self._go_back)
-        self.next_btn = ttk.Button(self.nav, text='Далее', width=38, command=self._go_next,
+        self.back_btn = ttk.Button(self.nav, text=tr('Back'), width=14, command=self._go_back)
+        self.next_btn = ttk.Button(self.nav, text=tr('Next'), width=38, command=self._go_next,
                                    style='Accent.TButton')
-        self.close_btn = ttk.Button(self.nav, text='Закрыть', width=14, command=self._on_close)
+        self.close_btn = ttk.Button(self.nav, text=tr('Close'), width=14, command=self._on_close)
 
-    # ---- шаги и навигация ----
+    # ---- steps and navigation ----
 
     def _show_step(self, n):
         self.current_step = n
@@ -279,6 +334,7 @@ class PipelineApp:
                 lbl.configure(style='StepCurrent.TLabel')
             else:
                 lbl.configure(style='Step.TLabel')
+        self.language.set_enabled(n == 1 and not self.running)
         if n == 3:
             self._refresh_db_info()
             self._refresh_mixxx_status()
@@ -288,6 +344,7 @@ class PipelineApp:
         step = self.current_step
         for b in (self.back_btn, self.next_btn, self.close_btn):
             b.pack_forget()
+        self.heal_btn.configure(state='disabled' if self.running else 'normal')
         if step == 4:
             self.close_btn.pack(side='right')
             self.next_btn.pack(side='right', padx=(0, 8))
@@ -295,6 +352,7 @@ class PipelineApp:
         else:
             self.next_btn.pack(side='right')
             self.next_btn.configure(command=self._go_next)
+            self.back_btn.configure(text=tr('Back'), command=self._go_back)
             if step > 1:
                 self.back_btn.pack(side='left')
         if self.running:
@@ -302,17 +360,23 @@ class PipelineApp:
                 b.configure(state='disabled')
             return
         if step == 1:
-            self.next_btn.configure(text='Далее', state='normal' if self.selected_files else 'disabled')
+            self.next_btn.configure(text=tr('Next'), state='normal' if self.selected_files else 'disabled')
         elif step == 2:
             self.back_btn.configure(state='normal')
-            self.next_btn.configure(text='Далее', state='normal' if self.checked else 'disabled')
+            self.next_btn.configure(text=tr('Next'), state='normal' if self.checked else 'disabled')
         elif step == 3:
             self.back_btn.configure(state='normal')
             self.next_btn.configure(
-                text='Стандартизировать и обновить базу' if self.db_var.get() else 'Стандартизировать',
+                text=tr('Standardize and update the database') if self.db_var.get() else tr('Standardize'),
                 state='normal')
         elif step == 4:
-            self.next_btn.configure(text='Начать заново', state='normal', command=self._restart)
+            if self.resumable:
+                self.next_btn.configure(text=tr('Continue from where it stopped'), state='normal',
+                                        command=self._continue_run)
+                self.back_btn.pack(side='left')
+                self.back_btn.configure(text=tr('Start over'), state='normal', command=self._forget_run)
+            else:
+                self.next_btn.configure(text=tr('Start over'), state='normal', command=self._restart)
             self.close_btn.configure(state='normal')
 
     def _go_back(self):
@@ -328,16 +392,76 @@ class PipelineApp:
             return
         if self.current_step == 1:
             if not self.selected_files:
-                messagebox.showwarning('Шаг 1', 'Сначала выберите папку или отдельные MP3-файлы.', parent=self.root)
+                messagebox.showwarning(tr('Step 1'), tr('First choose a folder or individual MP3 files.'), parent=self.root)
                 return
             self._show_step(2)
         elif self.current_step == 2:
             if not self.checked:
-                messagebox.showwarning('Шаг 2', 'Не отмечено ни одного трека.', parent=self.root)
+                messagebox.showwarning(tr('Step 2'), tr('No tracks are checked.'), parent=self.root)
                 return
             self._show_step(3)
         elif self.current_step == 3:
             self._start_run()
+
+    # ---- interrupted runs ----
+
+    def check_state(self):
+        """Look for an unfinished run at once and for other damage in the background."""
+        self._refresh_banner()
+
+        def worker():
+            try:
+                self.q.put(('needs_heal', heal.quick_check()))
+            except Exception:
+                pass  # only a hint: the full check is always available
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _refresh_banner(self, needs_heal=False):
+        sessions = unfinished_sessions()
+        for widget in (self.banner, self.banner_continue, self.banner_heal, self.banner_forget):
+            widget.pack_forget()
+        if not sessions and not needs_heal:
+            return
+        if sessions:
+            self.banner_var.set(tr('An unfinished run was found: {run}', run=sessions[0].describe()))
+            self.banner_continue.pack(side='left', padx=(0, 8))
+        else:
+            self.banner_var.set(tr('The Mixxx database does not match the files: some changes were not applied.'))
+        self.banner_heal.pack(side='left', padx=(0, 8))
+        if sessions:
+            self.banner_forget.pack(side='left')
+        self.banner.pack(fill='x', anchor='w', pady=(0, 12), before=self.source_row)
+
+    def _continue_run(self):
+        sessions = unfinished_sessions()
+        if sessions and not self.running:
+            self.continue_session(sessions[0])
+
+    def continue_session(self, session):
+        self._run(session.files, session.folder, session=session)
+
+    def _forget_run(self):
+        """Start over: the only way to lose the saved progress, so always ask."""
+        sessions = unfinished_sessions()
+        if self.running:
+            return
+        if sessions:
+            if not messagebox.askyesno(
+                    tr('Start over'),
+                    tr('The saved progress of this run will be forgotten:\n{run}\n\nFiles that are already '
+                       'renamed stay renamed. Continue?', run=sessions[0].describe()), parent=self.root):
+                return
+            sessions[0].discard()
+        self._restart()
+
+    def open_heal(self):
+        if not self.running:
+            HealDialog(self.root, on_continue=self.continue_session, on_close=self._refresh_banner)
+
+    def _stop_run(self):
+        self.stop_event.set()
+        self.stop_btn.configure(state='disabled')
+        self.final_msg_var.set(tr('Stopping after the current file…'))
 
     def _restart(self):
         if self.running:
@@ -348,7 +472,7 @@ class PipelineApp:
         self.checked.clear()
         self.iid_to_path.clear()
         self.tree.delete(*self.tree.get_children())
-        self.source_var.set('Источник не выбран')
+        self.source_var.set(tr('No source selected'))
         self.found_var.set('')
         self.checked_var.set('')
         self.recursive_chk.configure(state='normal')
@@ -357,26 +481,32 @@ class PipelineApp:
         self.summary_var.set('')
         self.details_frame.pack_forget()
         self.details_visible = False
-        self.details_btn.configure(text='Показать подробности ▸', state='disabled')
+        self.details_btn.configure(text=tr('Show details ▸'), state='disabled')
         self.final_title_lbl.configure(style='FinalTitle.TLabel')
         self._reset_log()
+        self.resumable = False
+        self._refresh_banner()
         self._show_step(1)
 
-    def _save_conflict_preference(self):
+    def _save_preferences(self):
+        self.settings = load_settings()  # the language may have been saved meanwhile
         self.settings['prefer_cued_conflict'] = bool(self.prefer_cued_var.get())
         save_settings(self.settings)
 
     def _on_close(self):
-        self._save_conflict_preference()
+        self._save_preferences()
         if self.running:
-            messagebox.showwarning(
-                'Идёт обработка', 'Дождитесь окончания работы — окно пока нельзя закрыть.', parent=self.root)
+            if not self.stop_event.is_set() and ask_to_stop(self.root):
+                self.close_requested = True
+                self.stop_event.set()
+                self.final_msg_var.set(tr('Stopping after the current file…'))
             return
         if self.source_folder and os.path.isdir(self.source_folder):
             self._remember_folder(self.source_folder)
+        self.closed = True
         self.root.destroy()
 
-    # ---- выбор источника ----
+    # ---- choosing the source ----
 
     def _start_dir(self):
         cur = self.settings.get('last_folder') or ''
@@ -390,14 +520,26 @@ class PipelineApp:
             self.settings['last_folder'] = path
             save_settings(self.settings)
 
+    def open_path(self, path):
+        """Take a folder or an MP3 file given at launch."""
+        if self.running or self.closed or not os.path.exists(path):
+            return
+        if self.current_step != 1:
+            self._show_step(1)
+        self._take_source('folder', path) if os.path.isdir(path) else self._take_source('files', [path])
+
     def _pick_source(self):
         kind, value = file_picker.pick_files_or_folder(
             self.root, self._start_dir(),
-            'Выберите MP3-файлы или папку («Выбрать» без файлов — взять открытую папку)')
+            tr('Choose MP3 files or a folder (“Select” without files takes the open folder)'))
+        self._take_source(kind, value)
+
+    def _take_source(self, kind, value):
         if kind == 'files':
             files = collect_selected_mp3s(value)
             if not files:
-                messagebox.showwarning('Выбор файлов', 'Среди выбранных файлов нет MP3.', parent=self.root)
+                messagebox.showwarning(tr('Choose files'), tr('There are no MP3 files among the '
+                                                          'selected files.'), parent=self.root)
                 return
             self.source_type = 'files'
             self.selected_files = files
@@ -405,14 +547,14 @@ class PipelineApp:
             self.recursive_chk.configure(state='disabled')
             self.recursive_var.set(False)
             self._remember_folder(self.source_folder)
-            self.source_var.set(f'Отдельные файлы: {len(files)}')
-            self.found_var.set(f'Выбрано MP3: {len(files)}')
+            self.source_var.set(tr('Individual files: {files_count}', files_count=len(files)))
+            self.found_var.set(tr('MP3 files selected: {files_count}', files_count=len(files)))
             self._fill_tree()
             self._update_nav()
         elif kind == 'folder':
             d = os.path.normpath(value)
             if not os.path.isdir(d):
-                messagebox.showerror('Папка не найдена', f'Папка не найдена:\n{d}', parent=self.root)
+                messagebox.showerror(tr('Folder not found'), tr('Folder not found:\n{d}', d=d), parent=self.root)
                 return
             self.source_type = 'folder'
             self.source_folder = d
@@ -429,19 +571,27 @@ class PipelineApp:
             return
         if self.source_type == 'folder':
             if not os.path.isdir(self.source_folder):
-                messagebox.showerror('Папка не найдена', f'Папка не найдена:\n{self.source_folder}', parent=self.root)
+                messagebox.showerror(tr('Folder not found'), tr('Folder not found:\n{source_folder}',
+                                                            source_folder=self.source_folder), parent=self.root)
                 return
+            self.selected_files = collect_folder_mp3s(self.source_folder, bool(self.recursive_var.get()))
+        self._show_source()
+
+    def _show_source(self):
+        if self.source_type == 'folder':
             rec = bool(self.recursive_var.get())
-            self.selected_files = collect_folder_mp3s(self.source_folder, rec)
-            self.source_var.set(f'Папка: {self.source_folder}' + (' (включая подпапки)' if rec else ''))
-            self.found_var.set(f'Найдено MP3: {len(self.selected_files)}')
+            self.source_var.set(tr('Folder: {source_folder}', source_folder=self.source_folder) + (tr(' (including subfolders)') if rec else ''))
+            self.found_var.set(tr('MP3 files found: {selected_files_count}',
+                                  selected_files_count=len(self.selected_files)))
         else:
-            self.source_var.set(f'Отдельные файлы: {len(self.selected_files)}')
-            self.found_var.set(f'Выбрано MP3: {len(self.selected_files)}')
+            self.source_var.set(tr('Individual files: {selected_files_count}',
+                                   selected_files_count=len(self.selected_files)))
+            self.found_var.set(tr('MP3 files selected: {selected_files_count}',
+                                  selected_files_count=len(self.selected_files)))
         self._fill_tree()
         self._update_nav()
 
-    # ---- список треков ----
+    # ---- track list ----
 
     def _fill_tree(self):
         self.tree.delete(*self.tree.get_children())
@@ -478,7 +628,7 @@ class PipelineApp:
     def _update_checked_ui(self):
         total = len(self.iid_to_path)
         chosen = len(self.checked)
-        self.checked_var.set(f'Выбрано: {chosen} из {total}')
+        self.checked_var.set(tr('Checked: {chosen} of {total}', chosen=chosen, total=total))
         if self.current_step == 2:
             self._update_nav()
 
@@ -511,7 +661,7 @@ class PipelineApp:
             self._refresh_row(iid)
         self._update_checked_ui()
 
-    # ---- шаг 3: база ----
+    # ---- step 3: database ----
 
     def _on_db_toggle(self):
         self._refresh_mixxx_status()
@@ -520,11 +670,6 @@ class PipelineApp:
     def _refresh_db_info(self):
         self.db_path_var.set(mx.default_mixxx_db())
         self.log_path_var.set(mx.default_rename_log())
-        try:
-            backup_file, _ = up.backup_path_for(None)
-        except Exception:
-            backup_file = ''
-        self.backup_preview_var.set(backup_file or 'будет создан автоматически перед изменениями')
 
     def _refresh_mixxx_status(self):
         if not hasattr(self, 'mixxx_status_lbl'):
@@ -534,15 +679,15 @@ class PipelineApp:
         state = mx.is_mixxx_running()
         if state is True:
             self.mixxx_status_lbl.configure(
-                text='⚠ Mixxx сейчас запущен — перед запуском закройте Mixxx.', style='Error.TLabel')
+                text=tr('⚠ Mixxx is running. Close Mixxx before starting.'), style='Error.TLabel')
         elif state is None:
             self.mixxx_status_lbl.configure(
-                text='⚠ Не удалось проверить Mixxx — закройте его перед запуском.', style='Error.TLabel')
+                text=tr('⚠ Could not check whether Mixxx is running. Close it before starting.'), style='Error.TLabel')
         else:
             self.mixxx_status_lbl.configure(
-                text='✓ Mixxx не запущен — можно продолжать.', style='Success.TLabel')
+                text=tr('✓ Mixxx is not running. You can continue.'), style='Success.TLabel')
 
-    # ---- запуск (шаг 4) ----
+    # ---- run (step 4) ----
 
     def _reset_log(self):
         self.run_log_lines = []
@@ -565,52 +710,56 @@ class PipelineApp:
             return
         files = [self.iid_to_path[iid] for iid in self.tree.get_children() if iid in self.checked]
         if not files:
-            messagebox.showwarning('Шаг 2', 'Не отмечено ни одного трека.', parent=self.root)
+            messagebox.showwarning(tr('Step 2'), tr('No tracks are checked.'), parent=self.root)
             return
         if mx.is_mixxx_running() is not False:
             messagebox.showwarning(
-                'Mixxx запущен',
-                'Mixxx сейчас запущен. Закройте Mixxx и повторите — иначе база и файлы могут разойтись.',
+                tr('Mixxx is running'),
+                tr('Mixxx is running. Close Mixxx and try again, otherwise the database and the '
+                   'files may get out of sync.'),
                 parent=self.root)
             self._refresh_mixxx_status()
             return
 
         do_db = bool(self.db_var.get())
-        planned_ts = None
         if do_db:
-            try:
-                backup_file, planned_ts = up.backup_path_for(None)
-            except Exception:
-                backup_file = ''
-            msg = (f'Будет обработано треков: {len(files)}.\n'
-                   f'После стандартизации база Mixxx будет обновлена.\n\n'
-                   + (f'Перед изменением базы будет создан бэкап:\n{backup_file}\n\n' if backup_file else '')
-                   + 'Mixxx должен быть закрыт. Продолжить?')
-            if not messagebox.askyesno('Стандартизация и обновление базы', msg, parent=self.root):
+            msg = (tr('Tracks to process: {files_count}.\nAfter standardization the Mixxx database '
+                      'will be updated.\n\n', files_count=len(files))
+                   + tr('Mixxx must be closed. Continue?'))
+            if not messagebox.askyesno(tr('Standardization and database update'), msg, parent=self.root):
                 return
 
         folder = self.source_folder or common_folder(files)
-        number = bool(self.number_var.get())
-        online = bool(self.online_var.get())
-        prefer_cued = bool(self.prefer_cued_var.get())
-        self._save_conflict_preference()
+        self._save_preferences()
+        self._run(files, folder, do_db=do_db, number=bool(self.number_var.get()),
+                  online=bool(self.online_var.get()), skip_processed=bool(self.skip_var.get()),
+                  prefer_cued=bool(self.prefer_cued_var.get()))
+
+    def _run(self, files, folder, **options):
+        """Run the pipeline in a worker thread and show its progress."""
         n_files = len(files)
+        self.stop_event.clear()
+        self.resumable = False
 
         self.running = True
         self._reset_log()
         self.final_title_lbl.configure(style='FinalInfo.FinalTitle.TLabel')
-        self.final_title_var.set('Выполняется…')
-        self.final_msg_var.set('Пожалуйста, не закрывайте окно. Подробности появятся после завершения.')
+        self.final_title_var.set(tr('Working…'))
+        self.final_msg_var.set(tr('You can close the window: the run stops after the current file and '
+                                  'continues at the next launch. Details appear when it finishes.'))
         self.summary_var.set('')
         self.run_frame.pack(fill='x', padx=24, pady=(0, 10))
         self.prog.stop()
         self.prog.configure(mode='determinate', maximum=max(n_files, 1), value=0)
-        self.stage_var.set('Стандартизация имён…')
+        self.stage_var.set(tr('Standardizing names…'))
         self.run_hint_var.set('')
-        self.details_btn.configure(state='disabled', text='Показать подробности ▸')
+        self.counts_var.set('')
+        self.stop_btn.configure(state='normal')
+        self.run_started = None  # (time, files done) at the first report: for the time estimate
+        self.details_btn.configure(state='disabled', text=tr('Show details ▸'))
         self.details_frame.pack_forget()
         self.details_visible = False
-        self._show_step(4)  # также отключит кнопки навигации (running=True)
+        self._show_step(4)  # also disables the navigation buttons (running=True)
 
         def log_cb(m):
             self.q.put(('log', m))
@@ -631,10 +780,12 @@ class PipelineApp:
         def worker():
             try:
                 payload = run_pipeline(
-                    files, folder, do_db=do_db, number=number, online=online,
-                    log=log_cb, progress=prog_cb, conflict_resolver=resolve_conflict,
-                    stage=stage_cb, plan_ts=planned_ts, prefer_cued=prefer_cued)
+                    files, folder, log=log_cb, progress=prog_cb, conflict_resolver=resolve_conflict,
+                    stage=stage_cb, should_stop=self.stop_event.is_set, conflicts_last=True,
+                    observer=lambda state: self.q.put(('file', state)), **options)
                 self.q.put(('done', payload))
+            except RunInterrupted as ex:
+                self.q.put(('run_interrupted', str(ex)))
             except (Exception, SystemExit) as ex:
                 if isinstance(ex, SystemExit):
                     msg = str(ex)
@@ -644,17 +795,33 @@ class PipelineApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _show_progress(self, state):
+        now = time.monotonic()
+        if self.run_started is None:
+            self.run_started = (now, state['done'])
+        text = tr('Processed {updated} / already standard {skipped} / need review {check} / merged {merged} / '
+                  'errors {errors}', **{k: state[k] for k in ('updated', 'skipped', 'check', 'merged', 'errors')})
+        elapsed, done = now - self.run_started[0], state['done'] - self.run_started[1]
+        if done >= 5 and elapsed > 5:
+            left = int((state['total'] - state['done']) * elapsed / done)
+            text += ' · ' + tr('{speed} files per minute, about {hours}:{minutes} left',
+                               speed=round(done * 60 / elapsed), hours=left // 3600,
+                               minutes=f'{left % 3600 // 60:02d}')
+        self.counts_var.set(text)
+        self.stage_var.set(tr('File {number} of {total}: {name}', number=min(state['done'] + 1, state['total']),
+                              total=state['total'], name=os.path.basename(state['file'])))
+
     def _toggle_details(self):
         if self.running:
             return
         if self.details_visible:
             self.details_frame.pack_forget()
             self.details_visible = False
-            self.details_btn.configure(text='Показать подробности ▸')
+            self.details_btn.configure(text=tr('Show details ▸'))
         else:
             self.details_frame.pack(fill='both', expand=True, padx=24, pady=(8, 0))
             self.details_visible = True
-            self.details_btn.configure(text='Скрыть подробности ▾')
+            self.details_btn.configure(text=tr('Hide details ▾'))
             self.details_text.see('1.0')
 
     def _set_details_text(self, text):
@@ -665,107 +832,134 @@ class PipelineApp:
 
     def _on_done(self, payload):
         self.running = False
+        if self.close_requested:
+            self._on_close()
+            return
         self.prog.stop()
         self.prog.configure(mode='determinate')
         self.run_frame.pack_forget()
-        self.details_btn.configure(state='normal', text='Показать подробности ▸')
+        self.details_btn.configure(state='normal', text=tr('Show details ▸'))
 
         std = payload['std']
         do_db = payload['do_db']
         db_result = payload.get('db_result')
         db_error = payload.get('db_error') or ''
-        pc = payload.get('plan_counts') or {'update': 0, 'metadata': 0, 'delete_merged': 0,
-                                            'delete_auto_duplicate': 0, 'conflicts': 0, 'not_found': 0}
+        pc = payload.get('plan_counts') or {}
+        self.resumable = bool(std.get('later') or db_error)
 
         brief = []
         brief.append(
-            f"Стандартизация: обработано {std['updated']}, уже по стандарту {std['skipped']}, "
-            f"требуют проверки {std['check']}, ошибок {std['errors']}.")
+            tr('Standardization: processed {updated}, already standard {skipped}, need review '
+               '{check}, errors {errors}.',
+               updated=std['updated'], skipped=std['skipped'], check=std['check'], errors=std['errors']))
         db_bad_integrity = False
         db_warnings = []
         if do_db:
             if db_error:
-                first = db_error.strip().splitlines()[-1] if db_error.strip() else 'неизвестная ошибка'
-                brief.append(f'База Mixxx: не обновлена — {first}')
+                first = db_error.strip().splitlines()[-1] if db_error.strip() else tr('unknown '
+                                                                                      'error')
+                brief.append(tr('Mixxx database: not updated: {first}', first=first))
             else:
                 res = db_result or {}
                 db_warnings = res.get('warnings') or []
-                db_bad_integrity = res.get('integrity') not in ('ok', 'не требовалось', None, '')
-                changed = (res.get('applied', 0) + res.get('metadata_only', 0) + res.get('deleted', 0))
-                if changed == 0 and not res.get('backup'):
-                    brief.append('База Mixxx: изменений не потребовалось.')
+                db_bad_integrity = res.get('integrity') not in ('ok', up.NOT_REQUIRED, None, '')
+                changed = sum(res.get(k, 0) for k in ('applied', 'metadata_only', 'repaired', 'deleted', 'orphans'))
+                if changed == 0:
+                    brief.append(tr('Mixxx database: no changes were needed.'))
                 else:
                     brief.append(
-                        f"База Mixxx: обновлено путей {res.get('applied', 0)}, "
-                        f"только метаданные {res.get('metadata_only', 0)}, "
-                        f"удалено записей {res.get('deleted', 0)}.")
+                        tr('Mixxx database: paths updated {applied}, metadata only '
+                           '{metadata_only}, records deleted {deleted}.',
+                           applied=res.get('applied', 0), metadata_only=res.get('metadata_only', 0),
+                           deleted=res.get('deleted', 0)))
                 if pc.get('conflicts') or pc.get('not_found'):
                     brief.append(
-                        f"Не применено: конфликтов {pc.get('conflicts', 0)}, "
-                        f"не найдено {pc.get('not_found', 0)} (подробности ниже).")
+                        tr('Not applied: conflicts {conflicts}, not found {not_found} (details '
+                           'below).',
+                           conflicts=pc.get('conflicts', 0), not_found=pc.get('not_found', 0)))
                 if res.get('backup'):
-                    brief.append(f"Бэкап базы: {res['backup']}")
+                    brief.append(tr('Database backup: {backup}', backup=res['backup']))
                 if res.get('report'):
-                    brief.append(f"Отчёт по базе: {res['report']}")
+                    brief.append(tr('Database report: {report}', report=res['report']))
                 if db_warnings:
-                    brief.append(f"Предупреждений по базе: {len(db_warnings)} (подробности ниже).")
-        if std.get('backup'):
-            brief.append(f"Резервная копия файлов и отчёт: {std['backup']}")
+                    brief.append(tr('Database warnings: {db_warnings_count} (details below).',
+                                    db_warnings_count=len(db_warnings)))
+        if std.get('later'):
+            brief.append(tr('Left for later: {later}. Continue the run to process these files again.',
+                            later=std['later']))
+        if std.get('report'):
+            brief.append(tr('Report: {report}', report=std['report']))
         self.summary_var.set('\n'.join(brief))
 
         std_ok = std.get('errors', 0) == 0
-        check_note = (f"\nТребуют проверки: {std['check']} — список в подробностях."
+        check_note = (tr('\nNeed review: {check} (listed in the details).', check=std['check'])
                       if std.get('check') else '')
         if not std_ok:
             self.final_title_lbl.configure(style='FinalError.FinalTitle.TLabel')
-            self.final_title_var.set('Стандартизация завершена с ошибками')
+            self.final_title_var.set(tr('Standardization finished with errors'))
             self.final_msg_var.set(
-                f"Ошибок при обработке файлов: {std['errors']}. Часть треков могла остаться без изменений — "
-                f"подробности ниже.")
+                tr('Files with errors: {errors}. Some tracks may be unchanged; see the details '
+                   'below.',
+                   errors=std['errors']))
         elif not do_db:
             self.final_title_lbl.configure(style='FinalSuccess.FinalTitle.TLabel')
-            self.final_title_var.set('Поздравляем!')
-            self.final_msg_var.set('Имена стандартизированы.' + check_note)
+            self.final_title_var.set(tr('All done!'))
+            self.final_msg_var.set(tr('Names are standardized.') + check_note)
         elif db_error:
             self.final_title_lbl.configure(style='FinalWarn.FinalTitle.TLabel')
-            self.final_title_var.set('Имена стандартизированы, но база Mixxx не обновлена')
-            self.final_msg_var.set('Стандартизация выполнена. Обновить базу не удалось — подробности ниже.')
+            self.final_title_var.set(tr('Names are standardized, but the Mixxx database was not '
+                                        'updated'))
+            self.final_msg_var.set(tr('Standardization is done. The database could not be updated; '
+                                      'see the details below.'))
         elif db_bad_integrity:
             self.final_title_lbl.configure(style='FinalError.FinalTitle.TLabel')
-            self.final_title_var.set('Имена стандартизированы, но проверка базы не прошла')
+            self.final_title_var.set(tr('Names are standardized, but the database check failed'))
             self.final_msg_var.set(
-                'Обновление базы выполнено, однако PRAGMA integrity_check вернул не «ok» — подробности ниже.')
+                tr('The database was updated, but PRAGMA integrity_check did not return “ok”; see '
+                   'the details below.'))
         elif pc.get('conflicts') or pc.get('not_found') or db_warnings:
             self.final_title_lbl.configure(style='FinalWarn.FinalTitle.TLabel')
-            self.final_title_var.set('Имена стандартизированы, база Mixxx обновлена')
-            self.final_msg_var.set('Есть замечания (конфликты или предупреждения) — подробности ниже.' + check_note)
+            self.final_title_var.set(tr('Names are standardized, the Mixxx database is updated'))
+            self.final_msg_var.set(tr('There are remarks (conflicts or warnings); see the details '
+                                      'below.') + check_note)
         else:
             self.final_title_lbl.configure(style='FinalSuccess.FinalTitle.TLabel')
-            self.final_title_var.set('Поздравляем!')
-            self.final_msg_var.set('Имена стандартизированы, база Mixxx обновлена.' + check_note)
+            self.final_title_var.set(tr('All done!'))
+            self.final_msg_var.set(tr('Names are standardized and the Mixxx database is updated.') + check_note)
 
         self._set_details_text('\n'.join(self.run_log_lines))
         self._update_nav()
 
-    def _on_run_error(self, msg):
+    def _on_run_error(self, msg, interrupted=False):
         self.running = False
+        self.resumable = interrupted
+        if self.close_requested:
+            self._on_close()
+            return
         self.prog.stop()
         self.prog.configure(mode='determinate')
         self.run_frame.pack_forget()
-        self.details_btn.configure(state='normal', text='Показать подробности ▸')
-        self._append_log('ОШИБКА: ' + str(msg))
+        self.details_btn.configure(state='normal', text=tr('Show details ▸'))
+        self._append_log(tr('ERROR: ') + str(msg))
         self.final_title_lbl.configure(style='FinalError.FinalTitle.TLabel')
-        self.final_title_var.set('Работа не выполнена')
-        self.final_msg_var.set('Произошла ошибка — подробности ниже. Проверьте журнал и при необходимости запустите заново.')
+        self.final_title_var.set(tr('The work was not completed'))
+        self.final_msg_var.set(tr('An error occurred; see the details below. Check the log and '
+                                  'start again if needed.'))
+        if interrupted:
+            self.final_title_lbl.configure(style='FinalWarn.FinalTitle.TLabel')
+            self.final_title_var.set(tr('The run is paused'))
+            self.final_msg_var.set(msg)
         self.summary_var.set('')
         self._set_details_text('\n'.join(self.run_log_lines))
         self._update_nav()
 
-    # ---- очередь событий из рабочего потока ----
+    # ---- event queue from the worker thread ----
 
     def _poll(self):
+        if self.closed:
+            return
         try:
-            while True:
+            while not self.closed:
                 item = self.q.get_nowait()
                 kind = item[0]
                 if kind == 'log':
@@ -773,10 +967,16 @@ class PipelineApp:
                 elif kind == 'prog':
                     _, i, total = item
                     self.prog.configure(mode='determinate', maximum=max(total, 1), value=i)
+                elif kind == 'file':
+                    self._show_progress(item[1])
+                elif kind == 'needs_heal':
+                    if item[1] and not self.running:
+                        self._refresh_banner(True)
                 elif kind == 'stage':
                     text, mode = item[1], item[2]
                     self.stage_var.set(text)
                     if mode == 'busy':
+                        self.stop_btn.configure(state='disabled')  # the database is updated as a whole
                         self.prog.stop()
                         self.prog.configure(mode='indeterminate')
                         self.prog.start(12)
@@ -796,163 +996,37 @@ class PipelineApp:
                     self._on_done(item[1])
                 elif kind == 'run_error':
                     self._on_run_error(item[1])
+                elif kind == 'run_interrupted':
+                    self._on_run_error(item[1], interrupted=True)
         except queue.Empty:
             pass
+        if self.closed:
+            return
         self._tick += 1
         if self._tick % 30 == 0 and self.current_step == 3 and not self.running:
             self._refresh_mixxx_status()
         self.root.after(100, self._poll)
 
 
-# --------------------------------------------------------------------------- запуск
+# --------------------------------------------------------------------------- launch
 
 
-def run_gui(check_updates=False):
-    root = tk.Tk()
-    app = PipelineApp(root)
-    # ссылка на приложение не даёт сборщику мусора удалить его во время mainloop
-    root._pipeline_app = app
-    if check_updates:
-        root.after(300, lambda: _maybe_show_update(root))
-    root.mainloop()
-
-
-# --------------------------------------------------------------------------- автообновление
-
-
-def _maybe_show_update(root):
-    """Проверить обновления в фоне и показать диалог, если доступно."""
-    if not getattr(sys, 'frozen', False):
+def run_gui(check_updates=False, paths=()):
+    """Open the window, or show the one that is already open and pass `paths` to it."""
+    instance = single_instance.start(paths)
+    if instance is None:
         return
-    state = {'done': False, 'info': None}
-
-    def worker():
-        try:
-            from ..core import selfupdate as su
-            if su.should_check() and su.auto_check_enabled():
-                try:
-                    state['info'] = su.check_update(timeout=su.STARTUP_TIMEOUT)
-                finally:
-                    su.record_check()
-        except Exception:
-            state['info'] = None
-        finally:
-            state['done'] = True
-
-    threading.Thread(target=worker, daemon=True).start()
-
-    def poll():
-        if not state['done']:
-            root.after(400, poll)
-            return
-        info = state['info']
-        if info and info.get('available'):
-            try:
-                _show_update_dialog(root, info)
-            except Exception:
-                pass
-
-    root.after(400, poll)
-
-
-def _show_update_dialog(root, info):
-    """Диалог «Обновить / Позже» с прогрессом загрузки и проверкой SHA-256."""
-    from ..core import selfupdate as su
-
-    dlg = tk.Toplevel(root)
-    dlg.title('Доступно обновление')
     try:
-        dlg.transient(root)
-    except Exception:
-        pass
-    dlg.resizable(False, False)
-
-    body = ttk.Frame(dlg, padding=16)
-    body.pack(fill='both', expand=True)
-
-    cur = info.get('current', '')
-    new = info.get('latest', '')
-    ttk.Label(body, text='Доступна новая версия MP3 Standardizer',
-              font=('Segoe UI', 11, 'bold')).pack(anchor='w')
-    ttk.Label(body, text=f'Текущая версия: {cur}\nНовая версия: {new}').pack(anchor='w', pady=(6, 12))
-
-    prog = ttk.Progressbar(body, mode='determinate', maximum=100, value=0, length=380)
-    prog.pack(fill='x', pady=(0, 6))
-    status_var = tk.StringVar(value='')
-    ttk.Label(body, textvariable=status_var).pack(anchor='w', pady=(0, 12))
-
-    btns = ttk.Frame(body)
-    btns.pack(fill='x')
-    update_btn = ttk.Button(btns, text='Обновить', style='Accent.TButton')
-    later_btn = ttk.Button(btns, text='Позже', command=dlg.destroy)
-    update_btn.pack(side='right')
-    later_btn.pack(side='right', padx=(0, 8))
-
-    q = queue.Queue()
-
-    def poll():
-        try:
-            while True:
-                item = q.get_nowait()
-                kind = item[0]
-                if kind == 'progress':
-                    _, done, total = item
-                    if total:
-                        prog.configure(mode='determinate', maximum=total, value=done)
-                        status_var.set(f'Загружено {done * 100 // max(total, 1)}%')
-                    else:
-                        status_var.set(f'Загружено {done // 1024} КБ')
-                elif kind == 'ready':
-                    res = item[1]
-                    if not dlg.winfo_exists():
-                        return
-                    status_var.set('Загрузка завершена, SHA-256 проверен.')
-                    ans = messagebox.askyesno(
-                        'Обновление готово',
-                        f'Обновление {new} скачано и проверено.\n\n'
-                        'Перезапустить приложение для установки?',
-                        parent=dlg)
-                    if not ans:
-                        dlg.destroy()
-                        return
-                    try:
-                        updater = su.ensure_updater_exe(info)
-                        su.launch_updater(updater, sys.executable, res['path'],
-                                          res['sha256'], wait_pid=os.getpid())
-                        status_var.set('Перезапуск…')
-                        dlg.destroy()
-                        root.after(150, root.destroy)
-                    except Exception as ex:
-                        messagebox.showerror('Ошибка обновления',
-                                             f'Не удалось установить обновление:\n{ex}', parent=dlg)
-                        dlg.destroy()
-                elif kind == 'error':
-                    if dlg.winfo_exists():
-                        messagebox.showerror('Ошибка обновления',
-                                             f'Не удалось загрузить обновление:\n{item[1]}', parent=dlg)
-                        dlg.destroy()
-        except queue.Empty:
-            pass
-        try:
-            if dlg.winfo_exists():
-                dlg.after(100, poll)
-        except Exception:
-            pass
-
-    def start_update():
-        update_btn.configure(state='disabled')
-        later_btn.configure(state='disabled')
-        status_var.set('Скачивание обновления…')
-
-        def worker():
-            try:
-                res = su.prepare_update(info, progress_cb=lambda d, t: q.put(('progress', d, t)))
-                su.ensure_updater_exe(info)
-                q.put(('ready', res))
-            except Exception as ex:
-                q.put(('error', str(ex)))
-
-        threading.Thread(target=worker, daemon=True).start()
-        dlg.after(100, poll)
-
-    update_btn.configure(command=start_update)
+        root = tk.Tk()
+        app = PipelineApp(root)
+        # the reference keeps the application from being garbage collected during mainloop
+        root._pipeline_app = app
+        single_instance.attach(root, instance, lambda: app.running, app.open_path)
+        if check_updates:
+            root.after(300, lambda: maybe_show_update(root))
+        root.after(200, app.check_state)
+        if paths:
+            root.after(250, lambda: app.open_path(paths[0]))
+        root.mainloop()
+    finally:
+        instance.close()

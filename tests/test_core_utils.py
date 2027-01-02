@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Тесты общих функций ядра: пути Mixxx, журнал JSONL, бэкап SQLite, удаление строк."""
+"""Tests of common core functions: Mixxx paths, JSONL log, SQLite backup, row deletion."""
 import os
 import sqlite3
 import sys
@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ['MP3STANDARDIZER_LANG'] = 'en'  # expected texts are in English
 
 from mp3standardizer.core import mixxx as mx  # noqa: E402
 from mp3standardizer.core import standardize as sd  # noqa: E402
@@ -128,7 +129,7 @@ class StandardizeHelpersTests(unittest.TestCase):
     def test_text_frame_roundtrip(self):
         frame = sd.make_text('TIT2', 'Dancing Queen')
         self.assertTrue(frame.startswith(b'TIT2'))
-        # декодируем тело кадра
+        # decode the frame body
         size = int.from_bytes(frame[4:8], 'big')
         body = frame[10:10 + size]
         self.assertEqual(sd.decode_text(body), 'Dancing Queen')

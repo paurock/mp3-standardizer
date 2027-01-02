@@ -1,14 +1,23 @@
 # -*- coding: utf-8 -*-
-"""Ядро: стандартизация имён/тегов MP3, обновление базы Mixxx, пайплайн.
+"""Core: MP3 name/tag standardization, Mixxx database update, pipeline.
 
-Модули ядра не импортируют Tkinter и не требуют графической среды —
-их можно использовать из командной строки, тестов и сторонних программ.
+Core modules do not import Tkinter and need no graphical environment, so the
+command line, tests and third-party programs can use them.
 
-  * paths      — пути по умолчанию для каждой ОС, проверка «Mixxx запущен», время добавления;
-  * settings   — settings.json (последняя папка и т.п.);
-  * mixxx      — чтение базы Mixxx, журнал переименований, бэкап SQLite;
-  * standardize — process_folder(...) и парсер/писатель ID3;
-  * updater    — build_plan(...) / apply_plan(...) для базы Mixxx;
-  * pipeline   — run_pipeline(...) и сбор списка MP3 для пайплайна;
-  * selfupdate — автообновление из GitHub Releases (проверка, скачивание, установка).
+  * product     - which program is running (full or standalone) and its file names;
+  * paths       - default paths per OS, "is Mixxx running" check, file added time;
+  * settings    - settings.json (last folder, language, etc.);
+  * fsutil      - path normalization, JSONL log, disk-space checks;
+  * library     - music library interface; NullLibrary means "no DJ library";
+  * session     - crash-safe run journal used to resume an interrupted run;
+  * instance    - one window per data folder, one writer at a time, events.log;
+  * standardize - process_folder(...) and the ID3 parser/writer;
+  * selfupdate  - self-update from GitHub Releases (check, download, install).
+
+Only the full program uses these:
+  * mixxx       - reading the Mixxx database, MixxxLibrary;
+  * updater     - build_plan(...) / apply_plan(...) for the Mixxx database;
+  * audit       - comparing the whole library with the disk;
+  * heal        - diagnose() / heal(): repair after interruptions and Mixxx rescans;
+  * pipeline    - run_pipeline(...) and collecting the MP3 list for the pipeline.
 """

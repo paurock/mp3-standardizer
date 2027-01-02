@@ -1,399 +1,232 @@
-# MP3 Standardizer + Mixxx Path Updater
+# MP3 Standardizer, MP3 Renamer and MP3 Doctor
 
-Инструменты для DJ-библиотеки с общим ядром и командной строкой для любой ОС; окно (Tkinter) сейчас ориентировано на Windows:
+Tools that bring a music library to one standard (file names `Artist - Title.mp3`, clean ID3 tags, covers) and keep the Mixxx database in step with the files. Three programs are built from one core:
 
-1. **Пайплайн** — пошаговый мастер: выбор файлов или папки → список треков с галочками → стандартизация имён и тегов → необязательное обновление базы Mixxx → итоговый экран. Окно — `pythonw mp3_pipeline.py`, без окна — `mp3std run`.
-2. **Стандартизация** — приводит имена MP3-файлов и ID3-теги к стандарту `Исполнитель - Название.mp3`, чистит мусор, при необходимости ищет альбом/год/жанр/обложку в Deezer и iTunes и ведёт журнал переименований. Окно — `pythonw standardize_names.py`, CLI — `mp3std standardize`.
-3. **База Mixxx** — по журналу безопасно обновляет пути и разрешённые метаданные в базе, **сохраняя метки, хоткью, BPM, beatgrid, тональность, комментарии, рейтинг, плейлисты, крейты, историю прослушиваний и анализ**. Окно — `pythonw mixxx_path_updater.py`, CLI — `mp3std update-db`.
+| | **MP3 Renamer** | **MP3 Doctor** | **MP3 Standardizer** |
+|---|---|---|---|
+| For | anyone with MP3 files | Mixxx users | Mixxx users |
+| Standardizes names and tags on disk | yes | no | yes |
+| Checks and heals the Mixxx database | no | yes | yes |
+| Both steps in one run | | | yes |
+| Windows files | `mp3renamer_gui.exe`, `mp3renamer_cli.exe` | `mp3doctor_gui.exe`, `mp3doctor_cli.exe` | `mp3std_gui.exe`, `mp3std_cli.exe` |
+| Command | `mp3rename` | `mp3doctor` | `mp3std` |
+| Release tag | `renamer-vX.Y.Z` | `doctor-vX.Y.Z` | `vX.Y.Z` |
+| Data folder (Windows) | `%LOCALAPPDATA%\MP3Renamer` | `%LOCALAPPDATA%\MP3Standardizer` | `%LOCALAPPDATA%\MP3Standardizer` |
 
-Код разделён на слои:
-- **`mp3standardizer/core/`** — ядро (стандартная библиотека Python, без Tkinter): стандартизация, обновление базы, пайплайн, кроссплатформенные пути;
-- **`mp3standardizer/cli.py`** — командная строка `mp3std` / `python -m mp3standardizer` (Windows, Linux, macOS);
-- **`mp3standardizer/ui/`** — окна Tkinter под Windows (тема Windows, нативный выбор файлов).
+Each program is installed and updated on its own; none needs the others. All have a window, a command line and the same language packs. A fix in the shared code reaches every program that uses it, because one commit builds all three releases.
 
-Старые файлы в корне (`standardize_names.py`, `mixxx_path_updater.py`, `mp3_pipeline.py`, `mixxx_lib.py`, `ui_theme.py`, `.cmd`) остались как совместимые точки входа.
+MP3 Doctor works with the log of MP3 Standardizer and also reads the log of MP3 Renamer, so **MP3 Renamer and then MP3 Doctor** gives the same result as MP3 Standardizer.
 
-> Проект написан на Python (в ядре — стандартная библиотека; Tkinter нужен только для окна; для сравнения версий обновлений используется `packaging.version` с запасным числовым сравнением).
-> Текущая версия: **1.1.4**.
-
----
-
-## Автообновление
-
-Собранные EXE (`mp3std_gui.exe`, `mp3std_cli.exe`) сами проверяют наличие новой версии и предлагают её установить — вручную скачивать файлы не нужно.
-
-- **Откуда:** GitHub Releases репозитория `paurock/mp3-standardizer` (только HTTPS). Draft- и prerelease-релизы игнорируются.
-- **Когда:** при запуске, но не чаще одного раза в сутки (отметка о последней проверке хранится в `update_state.json` в папке данных приложения).
-- **Сравнение версий:** через `packaging.version.Version` (PEP 440; `1.10.0` > `1.9.0`); если `packaging` недоступен — запасное сравнение числовых кортежей.
-- **Что скачивается:** подходящий файл релиза — `mp3std_gui.exe`, `mp3std_cli.exe` или `mp3std_updater.exe` — во временную папку; работающий EXE не перезаписывается.
-- **SHA-256:** перед установкой контрольная сумма скачанного файла сверяется с `SHA256SUMS.txt` из того же релиза. Нет суммы или не совпала — установка не выполняется, обновление не устанавливается.
-- **Установка:** замену делает отдельный `mp3std_updater.exe`: дожидается выхода основной программы, сохраняет старую версию в `.update_backup`, подменяет EXE и запускает новую версию. При сбое — откат к старой версии. Права администратора не нужны (установка в пользовательский каталог). Файл-блокировка защищает от двух одновременных обновлений.
-- **Оффлайн:** если сети нет или сервер недоступен — приложение просто запускается как обычно, проверка пропускается молча.
-- **Пользовательские данные:** настройки, журнал переименований, база Mixxx и музыкальные файлы при обновлении не затрагиваются.
-- **Автопроверка** включена по умолчанию в собранных EXE. При запуске из исходников (`python -m ...`) проверка не выполняется.
-
-### Управление проверкой обновлений
-
-```powershell
-mp3std --check-updates        # принудительно проверить обновления и выйти (код 0; 1 при ошибке сети)
-mp3std --no-update-check ...  # запустить команду без автоматической проверки обновлений
-```
-
-- Отключить насовсем: переменная окружения `MP3STANDARDIZER_UPDATE_CHECK=0` или `"update_check": false` в `settings.json` (папка данных приложения).
-- Включить при запуске из исходников: `MP3STANDARDIZER_UPDATE_CHECK=1`.
-
-### Диалог обновления в окне (GUI)
-
-Если доступна новая версия, после запуска появляется диалог: текущая и новая версии, кнопки **«Обновить»** и **«Позже»**. При нажатии «Обновить» показывается прогресс загрузки, сумма SHA-256 проверяется автоматически; после готовности предлагается перезапустить приложение для установки. Любая ошибка обновления показывается сообщением, но **не мешает работе приложения**.
-
-### CLI: проверка без диалогов
-
-- `mp3std --check-updates` — печатает результат (доступно обновление / установлена последняя версия / ошибка сети) и завершает работу; поддерживает `--json`.
-- При обычных командах (`standardize`, `update-db`, `run`, `doctor`, `gui`) проверка выполняется молча перед командой; если найдено обновление — печатается короткое уведомление, команда продолжает выполняться как обычно.
+Current version: **1.2.0**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
 
 ---
 
-## Зачем это нужно
+## Installation
 
-После переименования файлов вручную или сторонней программой Mixxx теряет связь с треками: пути в базе остаются старыми, а метки и BPM привязаны к старым записям. Эти утилиты решают задачу в два шага:
+**Windows.** Download the EXE of the program you need from [Releases](https://github.com/paurock/mp3-standardizer/releases): `renamer-v…` for MP3 Renamer, `doctor-v…` for MP3 Doctor, `v…` for MP3 Standardizer. Python is not required.
 
+**From source (Windows, Linux, macOS).** Python 3.8+ is required; Tkinter only for the windows.
+
+```shell
+python -m pip install .
+mp3rename gui      # standalone renamer
+mp3doctor gui      # checks and heals the Mixxx database
+mp3std gui         # both in one program
 ```
-Закрыть Mixxx
-   ↓
-standardize_names.py  →  переименование + теги + бэкап + rename_log.jsonl
-   ↓
-mixxx_path_updater.py →  предпросмотр → бэкап базы → обновление путей/метаданных
-   ↓
-Открыть Mixxx
-```
 
-**Не открывайте Mixxx между стандартизацией и обновлением базы.** Если Mixxx всё же был открыт, он может импортировать переименованные файлы как новые треки. Вторая утилита распознаёт такие пустые дубликаты (без меток, BPM, рейтинга, истории и анализа) и предлагает удалить их, переведя старую запись с данными на новый путь. Если у нового дубликата есть пользовательские данные — остаётся конфликт, автоматически ничего не удаляется.
+Installing from source adds all three commands. The windows are designed for Windows; on other systems the command line is the main way to work.
 
 ---
 
-## Возможности
+## MP3 Renamer
 
-### Оформление окон
+1. Choose a folder with MP3 files.
+2. Tick **Preview only** to see the result first, if you like.
+3. Click **Standardize**.
 
-- Пайплайн, обе утилиты и диалог конфликтов подстраиваются под светлую или тёмную тему Windows и системный акцентный цвет: фон, поля, таблицы, кнопки, галочки и заголовок окна. Тема определяется при запуске окна; сторонние библиотеки не нужны (`winreg`, `ctypes`, `tkinter`/`ttk`).
+```shell
+mp3rename standardize "D:\Music\New" --preview
+mp3rename standardize "D:\Music\New"
+```
 
-### Пайплайн по шагам (`mp3_pipeline.py`)
+## MP3 Doctor
 
-- **Шаг 1. Что обработать?** — одна кнопка **«Выбрать файлы или папку…»** открывает системное окно выбора. Отметьте один или несколько MP3-файлов и нажмите «Выбрать». Если нужно обработать папку целиком — ничего не отмечайте и нажмите «Выбрать»: будет взята папка, открытая в этом окне (в том числе если вы перешли в другую папку). Кнопка «Отмена» просто закрывает окно, ничего не меняя. Для папки доступны подпапки, нумерация и онлайн-поиск. Последняя папка запоминается.
-- **Шаг 2. Список выбранных треков** — таблица «Файл / Папка» с галочками; клик по строке (или пробел) снимает/ставит галочку. Есть «Отметить все» и «Снять все», счётчик «Выбрано: X из Y». Неотмеченные файлы не трогаются; их имена всё равно учитываются при проверке конфликтов.
-- **Шаг 3. Обновить базу Mixxx? (необязательно)** — галочка «После стандартизации обновить пути и метаданные в базе Mixxx» (включена по умолчанию). Показываются база, журнал, путь будущего бэкапа и предупреждение, если Mixxx запущен. Если галочку снять — выполняется только стандартизация.
-- **Шаг 4. Готово** — экран «Поздравляем!»:
-  - без обновления базы: «Имена стандартизированы.»;
-  - с обновлением: «Имена стандартизированы, база Mixxx обновлена.» (при конфликтах/предупреждениях/ошибках это явно указывается);
-  - краткая сводка (сколько обработано, требуют проверки, обновлено путей, бэкапы и отчёты);
-  - технические подробности скрыты по умолчанию и открываются кнопкой **«Показать подробности ▸»**.
-- Во время работы показываются прогресс и последняя строка журнала; при конфликте имён открывается то же окно сравнения, что и в первой утилите.
-- Модули независимы: `mp3_pipeline.py` — оркестратор и шаги 1, 2, 4; `standardize_names.py` — нормализация имён (шаг 2 пайплайна); `mixxx_path_updater.py` — нормализация базы (шаг 3). Обе старые утилиты по-прежнему запускаются отдельно через свои ярлыки/`.cmd`.
+1. Close Mixxx and wait until other programs finish with your files.
+2. Start the program. It checks the library at once and shows what it found.
+3. Click **Heal**.
 
-### Первая утилита — стандартизация имён и тегов
+```shell
+mp3doctor check
+mp3doctor heal --apply
+```
 
-- Имя файла: `Исполнитель - Название.mp3`; убираются `_`, числовые хвосты, рекламные метки сайтов, запрещённые в Windows символы.
-- ID3v2.3 (UTF-16): `TIT2`, `TPE1`, `TRCK`, `TALB`, `TPOS`, `TDRC`, `TCON`; удаляются устаревшие `TYER`/`TDAT` и ID3v1.
-- Сохраняются полезные кадры, в том числе `TBPM`, `TLEN`, `TPE2`, `TCOM` (композитор), `TIT1` (группировка), `TPUB`, `TSRC`, `TKEY`, `TXXX`, `GEOB`, `POPM`, `PCNT`.
-- Опциональный поиск альбома, года, жанра и обложки в Deezer/iTunes (только если данных нет или они выглядят подозрительно).
-- Названия треков приводятся к Title Case: `DANCING QUEEN` → `Dancing Queen`, `the show must go on` → `The Show Must Go On`. Регистр имени исполнителя сохраняется без изменений, поскольку капслок может быть частью официального написания (например, AC/DC). Нормализация названия выполняется и при `--no-online`.
-- Замена обложки-заглушки muzmo.ru настоящей; если обложки не было — добавление.
-- Опциональная нумерация `10. `, `20. `, ... по времени создания файла с записью `TRCK`.
-- Звук не изменяется — проверяется по MD5 аудиоданных до и после.
-- Повторный запуск безопасен: файлы, уже приведённые к стандарту, пропускаются.
-- Работа только с файлами внутри корней библиотеки Mixxx либо со свежими файлами, которых ещё нет в базе. Файл, уже привязанный к базе, но лежащий вне корня библиотеки, не трогается — выводится предупреждение.
-- При совпадении имён двух файлов открывается окно сравнения (теги, метки, BPM, тональность, рейтинг, комментарий, плейлисты, крейты, звук). По умолчанию выбирается «Оставить оба файла»; слияние — только после явного подтверждения и с резервной копией проигравшего файла.
-- Опция «При конфликте автоматически оставлять файл с метками Mixxx» (шаг 1 пайплайна, выключена по умолчанию): если метки есть только у одной стороны конфликта, автоматически сохраняется эта сторона без диалога; если метки есть у обеих сторон или ни у одной — остаётся обычный диалог. Настройка сохраняется между запусками.
-- Постоянный журнал переименований `%LOCALAPPDATA%\MP3Standardizer\rename_log.jsonl` (append-only, UTF-8 JSONL). Предпросмотр в журнал не пишет.
-- Резервная копия оригиналов и отчёт: `%LOCALAPPDATA%\MP3Standardizer\backup\<дата_время>_<папка>\`.
-
-### Вторая утилита — обновление базы Mixxx
-
-- Отдельное окно Tkinter и консольный режим `--cli`.
-- Можно выбрать базу Mixxx и журнал кнопками «Выбрать…»; в окне показываются путь и имя будущего файла бэкапа.
-- Сначала **предпросмотр**, затем явное применение кнопкой «Применить обновление» (или `--apply` в CLI).
-- Требует, чтобы Mixxx был закрыт.
-- Поиск нового файла для каждой записи базы:
-  1. точный путь из журнала (с учётом цепочек переименований);
-  2. папка из записи базы + новое имя из журнала + проверка `audio_md5`;
-  3. запасной поиск по `audio_md5` по всей библиотеке (можно отключить).
-- Поддержка смены корня библиотеки в самом Mixxx (например, `F:` → `G:`): сопоставление идёт по относительному пути/имени и `audio_md5`, без массовой перезаписи путей.
-- Обновляет в `track_locations`: `location`, `filename`, `directory`, `filesize`; сбрасывает `fs_deleted` и `needs_verification` в 0. Строки не пересоздаются, ID не меняются.
-- Обновляет в `library` только непустые теги нового файла: `artist`, `title`, `album`, `year`, `genre`, `album_artist`, `composer`, `grouping`.
-- **Не изменяет:** `comment`, `bpm`, beatgrid/`beats*`, `bpm_lock`, `key`/`key_id`, `tracknumber`/`tracktotal`, `rating`, `color`, `cues` (метки и хоткью), `PlaylistTracks`, `crate_tracks`, `timesplayed`, `last_played_at`, `datetime_added`, `replaygain`, `filetype`, `duration`, `bitrate`, `samplerate`, `channels`, обложку и `track_analysis`.
-- BPM всегда берётся из базы Mixxx; `TBPM` из файла и онлайн-источники BPM не используются.
-- Конфликты (несколько/ни одного кандидата, несовпадение `audio_md5`, занятый путь, два трека на один путь) не применяются и показываются в отчёте.
-- Слияние из первой утилиты: удаляет запись проигравшего трека и связанные с ней строки только после бэкапа базы, с перечислением потерянных данных.
-- Дубликаты, импортированные Mixxx при открытии между шагами: если новая запись пустая (0 меток/плейлистов/крейтов/анализа, нет BPM, тональности, рейтинга, комментария, истории, beatgrid), она удаляется, а старая запись с данными получает новый путь.
-- Перед любыми изменениями создаётся бэкап существующей базы в `Desktop\MixxxDB_backup\mixxxdb_<дата>_<время>.sqlite` (существующие бэкапы не перезаписываются) и отчёт `update_report_<дата>_<время>.txt`.
-- После обновления выполняется `PRAGMA integrity_check`.
-- Галочка «Перемещать старые дубликаты в папку на рабочем столе» (по умолчанию выключена): старый файл переносится в `Desktop\MP3Standardizer_старые_файлы\` только после успешного обновления базы, если на старый путь не осталось ссылок в базе, новый файл существует, а `audio_md5` старого и нового файлов совпадают. Автоматического удаления файлов нет.
-- Повторный запуск безопасен (идемпотентность).
+What it repairs is described in [Healing](#healing).
 
 ---
 
-## Состав репозитория
+## MP3 Standardizer
 
-| Путь | Назначение |
-|------|------------|
-| `mp3standardizer/__init__.py` | Версия пакета |
-| `mp3standardizer/cli.py` | Командная строка `mp3std` / `python -m mp3standardizer` (без окна, любая ОС) |
-| `mp3standardizer/core/paths.py` | Пути по ОС (Windows/Linux/macOS), проверка «Mixxx запущен», время добавления файла |
-| `mp3standardizer/core/settings.py` | `settings.json` (последняя папка) |
-| `mp3standardizer/core/mixxx.py` | Работа с базой Mixxx (только чтение), `audio_md5`, JSONL-журнал, бэкап SQLite, пути в формате базы |
-| `mp3standardizer/core/standardize.py` | Ядро стандартизации: `process_folder(...)`, ID3-парсер/писатель, поиск в Deezer/iTunes |
-| `mp3standardizer/core/updater.py` | Ядро обновления базы: `build_plan(...)`, `apply_plan(...)`, отчёты |
-| `mp3standardizer/core/pipeline.py` | Оркестрация «файлы → стандартизация → база»: `run_pipeline(...)` |
-| `mp3standardizer/core/selfupdate.py` | Автообновление: проверка GitHub Releases, сравнение версий, SHA-256, установка через `mp3std_updater.exe` |
-| `entry_updater.py` | Точка входа отдельного updater-EXE (`mp3std_updater.exe`) |
-| `mp3standardizer/ui/theme.py` | Оформление окон под светлую/тёмную тему Windows и акцентный цвет |
-| `mp3standardizer/ui/file_picker.py` | Выбор файлов или папки одной кнопкой (Windows + запасной вариант Tk) |
-| `mp3standardizer/ui/conflict_dialog.py` | Диалог конфликта имён |
-| `mp3standardizer/ui/*_app.py` | Окна: `pipeline_app`, `standardizer_app`, `updater_app` |
-| `standardize_names.py`, `mixxx_path_updater.py`, `mp3_pipeline.py` | Совместимые точки входа (старые команды и `.cmd`) |
-| `mixxx_lib.py`, `ui_theme.py` | Совместимые модули-обёртки (реэкспорт из пакета) |
-| `tests/` | Тесты (`python -m unittest discover -s tests`) |
-| `pyproject.toml` | Метаданные пакета и консольная команда `mp3std` |
-| `.github/workflows/tests.yml` | CI: тесты на Windows, Linux и macOS |
-| `Запустить (Пайплайн - имена и база Mixxx).cmd` | Запуск окна пайплайна |
-| `Запустить (Стандартизировать имена).cmd` | Запуск окна первой утилиты отдельно |
-| `Стандартизировать имена (перетащить папку).cmd` | Drag-and-drop запуск первой утилиты в консоли |
-| `Запустить (Обновить пути в Mixxx).cmd` | Запуск окна второй утилиты отдельно |
-| `README.md` | Это описание |
-| `CHANGELOG.md` | История версий |
-| `CONTRIBUTING.md` | Как участвовать в разработке |
-| `LICENSE` | Лицензия MIT |
+After files are renamed by hand or by another program, Mixxx loses them: the database keeps the old paths, and cues and BPM stay with the old records. This program renames the files and then moves the existing records to the new paths.
+
+1. **Close Mixxx** and keep it closed until the database update is finished.
+2. **Step 1.** Click **Choose files or folder…** and select MP3 files, or select nothing and click **Select** to take the open folder. Set the options.
+3. **Step 2.** Uncheck the tracks you do not want to process.
+4. **Step 3.** Keep the database update ticked or turn it off, then start.
+5. **Step 4.** Read the summary; **Show details** contains the full log.
+
+The stages are also available separately: `mp3std gui standardize` and `mp3std gui update-db`, or the `.cmd` files in the repository root.
+
+If something went wrong (the run was interrupted, folders were moved, Mixxx was opened too early), click **Check and heal an interrupted process**. See [Healing](#healing).
 
 ---
 
-## Требования
+## What standardization does
 
-- **Windows 10/11** (проверка запущенного Mixxx использует `tasklist`; пути и бэкапы рассчитаны на Windows).
-- **Python 3.10+** с Tkinter (проверено на Python 3.14). Сторонние пакеты не нужны.
-- **Mixxx** с доступной базой `mixxxdb.sqlite` (проверено на схеме БД v39). Первая утилита читает корни библиотеки и членство файлов в базе; без доступной базы она останавливается.
-- Для онлайн-поиска метаданных в первой утилите нужен интернет (можно отключить `--no-online` или снять галочку в окне).
+- File name: `Artist - Title.mp3`; removes `_`, numeric tails, site ads and characters that Windows forbids.
+- Tags: ID3v2.3 (UTF-16) `TIT2`, `TPE1`, `TRCK`, `TALB`, `TPOS`, `TDRC`, `TCON`; outdated `TYER`/`TDAT` and ID3v1 are removed. Useful extra frames are kept: `TBPM`, `TLEN`, `TPE2`, `TCOM`, `TIT1`, `TPUB`, `TSRC`, `TKEY`, `TXXX`, `GEOB`, `POPM`, `PCNT`.
+- Titles are converted to Title Case; short artist names and dotted initials keep their case.
+- Optionally looks up a missing album, year, genre and cover in Deezer and iTunes.
+- Optionally numbers files `10.`, `20.`, … in the order they were added and writes `TRCK`.
+- The audio is never changed; this is verified by MD5.
+- Files that already follow the standard are skipped, so repeated runs are safe.
 
----
+A file is marked **need review** when the year or album could not be determined, the name looks like a transliteration, or the online lookup failed. If the artist or title is missing, the file is left unchanged.
 
-## Установка и запуск
+### Options
 
-1. Скачайте исходники из репозитория или архив релиза и распакуйте в любую папку, например `C:\Tools\MP3Standardizer`.
-2. Убедитесь, что `python` и `pythonw` доступны в `PATH`.
-3. Закройте Mixxx.
-4. **Пайплайн (рекомендуется):** двойным щелчком по `Запустить (Пайплайн - имена и база Mixxx).cmd` или `pythonw mp3_pipeline.py`. Пройдите шаги 1–3 и нажмите кнопку запуска.
-5. **Утилиты по отдельности (как раньше):**
-   - первая: `Запустить (Стандартизировать имена).cmd` или `pythonw standardize_names.py`;
-   - после стандартизации вторая: `Запустить (Обновить пути в Mixxx).cmd` или `pythonw mixxx_path_updater.py`.
+| Window | Command line | |
+|---|---|---|
+| Include subfolders | `--recursive` | |
+| Number files | `--number` | by the time the files were added |
+| Look up album / year / genre / cover | `--no-online` turns it off | |
+| Preview only | `--preview` | changes nothing |
+| Skip files that are already processed | `--reprocess` turns it off | by the rename log; on by default |
+| On a conflict, keep the file with more Mixxx cues | `--prefer-cued` | MP3 Standardizer only, off by default; the other file is deleted for good |
 
-Ярлыки на рабочем столе можно создать вручную: цель — `pythonw.exe` с аргументом полного пути к соответствующему `.py`-файлу (`mp3_pipeline.py`, `standardize_names.py` или `mixxx_path_updater.py`). Не добавляйте номер версии в имя ярлыка: актуальная версия отображается в заголовке окна; для собранного EXE она также доступна в свойствах файла и через `--version`.
+### No backups
 
----
+**The program does not make copies of your files.** Each new file is written completely to a temporary file in the same folder, its audio is checked, and only then it replaces the old one in a single step. A failure leaves either the old file or the finished new one.
 
-## Быстрый старт
+A **merge deletes a file for good**; the window says so and asks for confirmation. If you want copies, make them yourself before the run.
 
-### Вариант А — пайплайн (всё в одном окне)
+Each run writes `reports/<date_time>_<folder>/` with `report.txt` and the log lines of that run to the data folder. The `backup` folder of older versions is no longer used. The program does not touch it; delete it when you do not need it.
 
-1. **Закройте Mixxx.**
-2. Откройте пайплайн (`Запустить (Пайплайн - имена и база Mixxx).cmd` или `pythonw mp3_pipeline.py`).
-3. **Шаг 1:** нажмите «Выбрать файлы или папку…» и отметьте один или несколько MP3. Если нужна папка целиком — ничего не отмечайте и нажмите в окне «Выбрать»: будет взята папка, открытая в этом окне. При необходимости отметьте подпапки, нумерацию, онлайн-поиск. Здесь же можно включить автоматический выбор стороны конфликта с метками Mixxx.
-4. **Шаг 2:** просмотрите список и снимите галочки с треков, которые не нужно обрабатывать.
-5. **Шаг 3:** оставьте галочку «После стандартизации обновить пути и метаданные в базе Mixxx», если нужно обновить и базу. Нажмите **«Стандартизировать и обновить базу»** (или «Стандартизировать») и подтвердите.
-   - При конфликте имён откроется окно сравнения (по умолчанию «Оставить оба файла»).
-6. **Шаг 4:** дождитесь надписи «Поздравляем!». При необходимости разверните **«Показать подробности ▸»** — там полный журнал, конфликты, пути бэкапов и отчётов.
-7. Откройте Mixxx и проверьте треки.
+### Name conflicts
 
-### Вариант Б — утилиты по отдельности
+If two files in one folder would get the same name, a comparison window opens:
 
-1. **Закройте Mixxx.**
-2. Откройте первую утилиту, выберите папку с MP3 (при необходимости — подпапки, нумерацию, онлайн-поиск), нажмите «Стандартизировать».
-   - Если появится окно конфликта имён — сравните файлы и выберите действие (по умолчанию «Оставить оба»).
-   - Дождитесь окончания и просмотрите строки `[ПРОВЕРИТЬ]` в логе и отчёте.
-3. Откройте вторую утилиту. Убедитесь, что выбраны нужные база и журнал, нажмите **«Проверить»**.
-4. Просмотрите список: изменения, удаления дубликатов Mixxx, конфликты, ненайденные треки. Нажмите **«Применить обновление»** и подтвердите.
-5. После сообщения об успехе и `Integrity check: ok` откройте Mixxx и проверьте треки.
+- **Keep both files** (default): the second one gets the year or a `(2)` suffix;
+- **Merge: keep A** or **keep B**: the other file is deleted without a copy, after a confirmation;
+- **Skip**: the file is not changed;
+- **Decide later**: the run goes on and the question is asked again at the end.
 
-> **Важно:** не открывайте Mixxx, пока не завершите обновление базы. Если открыли — закройте и запустите проверку заново: пустые дубликаты, созданные Mixxx, будут распознаны автоматически.
+The command line keeps both files, or skips the file with `--on-conflict skip`.
 
----
+**Keeping the file with more cues automatically.** With the option on, the file with more cues is kept, the other one is deleted, and no window opens. Details:
 
-## Первая утилита: настройки и поведение
-
-### Настройки окна
-
-- **Включая подпапки** — обход вложенных папок.
-- **Нумеровать файлы: 10., 20., ...** — номер по `CreationTime`, шаг 10; пишется в имя файла и `TRCK`.
-- **Искать альбом / год / жанр / обложку в Deezer и iTunes** — используется, если в тегах нет данных, альбом похож на сборник или обложка отсутствует/заглушка.
-- **Только предпросмотр** — показывает действия, ничего не меняет и не пишет журнал.
-
-Окно запоминает последнюю папку в `%LOCALAPPDATA%\MP3Standardizer\settings.json`.
-
-### Что означает «ТРЕБУЮТ ПРОВЕРКИ»
-
-Файл всё равно приводится к стандарту, но помечается, если:
-
-- не определён год или альбом;
-- название/исполнитель выглядят как транслит;
-- онлайн-поиск не удался;
-- не распознаны исполнитель/название.
-
-Список попадает в лог окна, в `отчёт.txt` в папке бэкапа и в терминал при `--cli`.
-
-### Конфликты имён
-
-Если два файла в одной папке нормализуются в одно имя, открывается окно сравнения:
-
-- теги файлов и данные записи в Mixxx;
-- метки/хоткью (слот, позиция, подпись, цвет), BPM, beatgrid, тональность, рейтинг, комментарий, цвет, группировка, композитор, album artist, плейлисты, крейты, прослушивания, даты;
-- `audio_md5`, размер, длительность, обложка.
-
-Действия:
-
-- **Оставить оба файла (рекомендуется)** — второй файл получает суффикс `(2)`; если его не было в базе, Mixxx импортирует его позже как новый трек.
-- **Слить: оставить текущий A** — существующий файл B удаляется после копирования в `backup\слитые_файлы\`; его запись в базе (если была) удалит вторая утилита.
-- **Слить: оставить существующий B** — текущий файл A удаляется после копирования в бэкап; его запись в базе (если была) удалит вторая утилита.
-- **Пропустить** — файл не изменяется.
-
-Метки двух записей не объединяются. При неинтерактивном запуске (`--cli`) по умолчанию выбирается «оставить оба» и формируется конфликтный отчёт.
+- only cues you set count: hotcues, saved loops and jumps. Mixxx adds the main cue, intro and outro to analyzed tracks by itself, so those are ignored;
+- with the same number of cues (or none) the usual window opens;
+- the cues of the deleted file are dropped. Its playlists, crates and play count go to the kept track, and so do the rating, color and comment if the kept one has none;
+- the window also opens if both files have a different rating, color, comment or locked beatgrid;
+- if you add cues to the record of the deleted file before the database is updated, the record stays and is reported as a conflict.
 
 ---
 
-## Вторая утилита: как это работает
+## Interrupted runs
 
-### Журнал переименований
+Every step is written to a journal before it is made. If the program is closed, the computer loses power, the drive is disconnected or the disk becomes full, the run can be continued **from the same file**, with the same options and numbering:
 
-Первая утилита дописывает строки в `%LOCALAPPDATA%\MP3Standardizer\rename_log.jsonl`. В каждой записи:
+- **window:** click **Continue from where it stopped** on the summary step or in the banner at the next launch. Nothing has to be selected again;
+- **command line:** `mp3std resume` or `mp3rename resume` (`--list` shows the interrupted runs, `--discard` forgets them).
 
-- `ts`, `run_id`, `folder`, `action` (`rename` / `merged_away`);
-- `old_path`, `new_path`, `old_basename`, `new_basename`;
-- `audio_md5` (MD5 только аудиоданных, без тегов), `old_size`, `new_size`;
-- `status`, `in_library`, `outside_library`, `path_changed`, `conflict`, `notes`.
+**Stop after the current file** stops a run safely; closing the window does the same. Free space is checked before each file. A locked or damaged file does not stop the run: it stays in the queue and is tried again when the run is continued. Files that are already done are not processed again.
 
-Копия журнала каждого запуска сохраняется в папке бэкапа запуска.
+### One window
 
-### Правила обновления базы
+Only one window can work with a data folder. Launching the program again shows the window that is already open, even if it is minimized, together with a question that waits for an answer. A minimized window also shows itself when it has a question. If the open window does not respond, you can wait or, after a confirmation, close it by force; a second one never starts beside it. The window and the command line cannot change files at the same time either.
 
-- Затрагиваются только строки `track_locations` и разрешённые поля `library`; ID и связи не пересоздаются.
-- `library.location` — это целочисленная ссылка на `track_locations.id`; она не переписывается.
-- Метаданные из файла применяются только если тег непустой.
-- Год переносится только в формате `YYYY`.
-- Если путь уже занят другим треком базы или несколько записей претендуют на один путь — конфликт, запись не применяется.
-- Если новый файл не найден или `audio_md5` не совпал — запись не применяется, выводится конфликт/ненайденное.
-- Смена корня библиотеки в Mixxx (например, диск `F:` заменён на `G:` в настройках Mixxx) обрабатывается через поиск по папке из базы, имени и `audio_md5`.
-
-### Бэкап и восстановление
-
-Перед применением создаётся копия существующей базы:
-
-```
-C:\Users\<пользователь>\Desktop\MixxxDB_backup\mixxxdb_<ГГГГММДД_ЧЧММСС>.sqlite
-```
-
-и отчёт:
-
-```
-...\update_report_<ГГГГММДД_ЧЧММСС>.txt
-```
-
-Точный путь и имя файла показываются в окне утилиты и в диалоге подтверждения. Если файл с таким именем уже существует, добавляется суффикс `_2`, `_3` и т.д.
-
-**Восстановление вручную:** закройте Mixxx, скопируйте нужный файл из `MixxxDB_backup` поверх `%LOCALAPPDATA%\Mixxx\mixxxdb.sqlite` (при необходимости удалите рядом `-wal`/`-shm`). Кнопки автоматического отката нет — только бэкап, журнал изменений и отчёт.
-
-### Старые дубликаты файлов
-
-Если включена галочка перемещения старых дубликатов, после успешного обновления базы старый файл переносится в:
-
-```
-C:\Users\<пользователь>\Desktop\MP3Standardizer_старые_файлы\
-```
-
-Только при одновременном выполнении условий:
-
-1. новый файл существует и путь в базе обновлён;
-2. на старый путь не осталось ссылок в `track_locations`;
-3. `audio_md5` старого и нового файлов совпадают.
-
-Если условия не выполнены — файл не трогается, в предупреждениях выводится причина. Файлы никогда не удаляются безвозвратно.
+The data folder has `events.log` with launches and window events; `mp3std doctor` shows the process and the state of the window.
 
 ---
 
-## Командная строка
+## Healing
 
-### Пайплайн
+**MP3 Doctor** (`mp3doctor check`, `mp3doctor heal --apply`), or **Check and heal an interrupted process** in MP3 Standardizer (`mp3std heal`), finds and repairs:
 
-```powershell
-pythonw mp3_pipeline.py      # окно с шагами
-python mp3_pipeline.py --version
-```
+- steps interrupted by a crash, and temporary files left by it;
+- renames and merges that are in the log but not in the Mixxx database, from any number of earlier runs, including after you restore an older database;
+- files moved to another folder after processing: they are found by size and `audio_md5`;
+- the results of opening Mixxx too early: tracks marked as missing and duplicates added by its rescan. The original record with your cues, playlists, rating and history stays with its ID and gets the right path. If a duplicate has data of yours, the data is moved to the original record; if it is not clear what to keep, both stay and a conflict is reported.
 
-Пайплайн — интерактивный (GUI); для автоматизации используйте CLI первых двух утилит по отдельности.
+- files you moved by hand: they are found by the same name and size if there is exactly one match. Their metadata in Mixxx is not changed;
+- wrong "missing" marks, second records of one file, rows that refer to missing tracks.
 
-### Первая утилита
+It also lists what only you can decide: tracks whose files are nowhere to be found, tracks on a drive that is not connected, and files Mixxx does not know yet. **Read every MP3 file** (`--deep`) finds files without MP3 audio inside; it takes long on a large library.
 
-```powershell
-python standardize_names.py --cli "D:\Music\Новая папка"
-    [--recursive] [--number] [--no-online] [--preview]
-```
+Wait for an older MP3 Standardizer (before 1.2.0) to finish and close it first: it does not know about the locks. On Windows the programs refuse to work beside it.
 
-Без `--cli` и без папки открывается окно. `--version` показывает версию.
-
-### Вторая утилита
-
-```powershell
-python mixxx_path_updater.py --cli
-    [--apply] [--move-old] [--no-scan]
-    [--db PATH] [--log PATH] [--backup-dir DIR] [--old-dupes-dir DIR]
-```
-
-- Без `--apply` — только предпросмотр.
-- `--apply` — применить изменения (с обязательным бэкапом базы).
-- `--move-old` — включить перенос старых дубликатов после успешного обновления.
-- `--no-scan` — не искать файл по всей библиотеке (только точный путь и папка из базы).
-- `--db`, `--log`, `--backup-dir`, `--old-dupes-dir` — переопределить пути (удобно для тестов на копии базы).
-- `--version` — показать версию.
-
-Пример безопасной проверки на копии базы:
-
-```powershell
-python mixxx_path_updater.py --cli --db "C:\Temp\mixxxdb_copy.sqlite" --log "%LOCALAPPDATA%\MP3Standardizer\rename_log.jsonl"
-```
-
-### Переменные окружения
-
-| Переменная | Назначение |
-|------------|------------|
-| `MP3STANDARDIZER_DATA_DIR` | Папка данных приложения (настройки, журнал, бэкапы файлов). По умолчанию: Windows `%LOCALAPPDATA%\MP3Standardizer`, Linux `~/.local/share/MP3Standardizer`, macOS `~/Library/Application Support/MP3Standardizer` |
-| `MIXXX_DB_PATH` | Путь к базе Mixxx (по умолчанию: Windows `%LOCALAPPDATA%\Mixxx\mixxxdb.sqlite`, Linux `~/.mixxx/mixxxdb.sqlite` или Flatpak-вариант, macOS `~/Library/Application Support/Mixxx/mixxxdb.sqlite`) |
-| `MP3STANDARDIZER_LOG` | Путь к журналу переименований |
-| `MIXXX_BACKUP_DIR` | Папка бэкапов базы (по умолчанию — рабочий стол/`MixxxDB_backup`) |
-| `MIXXX_OLD_DUPES_DIR` | Папка для старых дубликатов (по умолчанию — рабочий стол/`MP3Standardizer_старые_файлы`) |
-| `MP3STANDARDIZER_UPDATE_CHECK` | Проверка обновлений: `1`/`true` — включить (в т.ч. из исходников), `0`/`false` — отключить; по умолчанию включена только в собранных EXE |
+The check changes nothing and shows what was found. Changes are made only after you click **Heal** (`--apply`), with Mixxx closed. Healing can be repeated: with nothing to repair it changes nothing. Then the interrupted run can be continued.
 
 ---
 
-## Безопасность и конфиденциальность
+## Languages
 
-- Не публикуйте и не коммитьте `mixxxdb.sqlite`, `rename_log.jsonl`, папки `backup`, `MixxxDB_backup`, `MP3Standardizer_старые_файлы`, `settings.json` — они содержат пути и данные вашей музыкальной библиотеки. Эти файлы уже включены в `.gitignore`.
-- Перед применением всегда делается бэкап базы; после обновления проверяется целостность SQLite.
-- Первая утилита не изменяет аудиоданные и проверяет это по MD5.
-- Онлайн-поиск метаданных обращается к публичным API Deezer/iTunes и отправляет название, исполнителя и длительность трека. Если это нежелательно — отключите поиск (`--no-online`).
-- Утилиты не заменяют резервное копирование вашей библиотеки. Для экспериментов используйте копию базы (`--db`).
+Choose the language in the window, with `--lang ru`, or with the `MP3STANDARDIZER_LANG` variable. By default the system language is used if there is a pack for it, and English otherwise.
+
+A language pack is one JSON file. To use a third-party pack, put it in the `locales` folder inside the data folder and restart the program; nothing needs to be reinstalled. Packs contain only text and cannot run code; missing messages are shown in English. See [CONTRIBUTING.md](CONTRIBUTING.md#translations) for how to make one.
 
 ---
 
-## Ограничения
+## How the Mixxx database is updated
 
-- Только Windows и MP3; другие форматы не обрабатываются.
-- Определение жанра при отсутствии тега — эвристика, а не музыкальная экспертиза.
-- Альбом/год из Deezer/iTunes — лучший найденный вариант; иногда выбирается переиздание.
-- BPM никогда не берётся из интернета или тега `TBPM` — только из базы Mixxx.
-- Обложка в базе Mixxx не обновляется (на будущее).
-- Нумерация по времени добавления опирается на `CreationTime` файла.
-- API Deezer/iTunes могут меняться или ограничивать запросы; при сбое поиск просто пропускается с пометкой «требует проверки».
+- The preview comes first; the changes are applied only after confirmation, with Mixxx closed.
+- **All changes are made in one transaction.** `PRAGMA integrity_check` and the references are checked before it is completed; on any error, or if Mixxx is started meanwhile, everything is rolled back. The database is not copied unless you set `MIXXX_BACKUP_DIR` or `--backup-dir`.
+- The whole rename log is applied, not only the last run. Changes that are already in the database are skipped, so the update can be repeated. Logs of older versions are read as they are.
+- The new file for a record is found by the exact path from the log, then by the folder from the database plus the new name and `audio_md5`, then by `audio_md5` across the library (`--no-scan` turns the last one off). A changed library root, for example `F:` → `G:`, is handled too.
+- **Updated:** `location`, `filename`, `directory`, `filesize`, `fs_deleted`, `needs_verification` in `track_locations`; non-empty `artist`, `title`, `album`, `year`, `genre`, `tracknumber`, `album_artist`, `composer`, `grouping` in `library`.
+- **Never changed:** cues and hotcues, BPM, beatgrid, key, rating, color, comment, playlists, crates, history, ReplayGain, cover, analysis. IDs stay the same. Duplicates added by a Mixxx rescan are merged into the original record, see [Healing](#healing).
+- Conflicts (path taken by another track, different audio, several candidates, two tracks for one path) are not applied and go to the report.
+- `--move-old` moves old duplicate files to `Desktop\MP3Standardizer_old_files` after a successful update, if the database no longer refers to them and the audio is identical.
 
 ---
 
-## Лицензия
+## Command line
 
-[MIT](LICENSE) © 2027 MP3 Standardizer contributors.
+```shell
+mp3std standardize PATH...     # names and tags only
+mp3std update-db [--apply]     # database by the log; a preview without --apply
+mp3std run PATH... [--yes]     # both stages
+mp3std resume                  # continue an interrupted run
+mp3std heal [--apply]          # check and repair; only a check without --apply
+mp3std doctor                  # version and detected paths
+```
 
-Проект предоставляется «как есть», без гарантий. Всегда проверяйте результат на копии базы и храните резервные копии.
+`mp3doctor` has `check`, `heal`, `info` and `gui`. `mp3rename` has `standardize`, `resume`, `doctor` and `gui`. Add `--help` for all options and `--json` for machine-readable output. Exit codes: `0` success, `1` error, `2` wrong arguments or refusal, `3` done with remarks. More in [AGENTS.md](AGENTS.md).
+
+| Variable | Purpose |
+|---|---|
+| `MP3STANDARDIZER_DATA_DIR` | data folder (settings, log, journals, reports) |
+| `MP3STANDARDIZER_LANG` | interface language |
+| `MP3STANDARDIZER_LOG` | rename log |
+| `MP3STANDARDIZER_UPDATE_CHECK` | update check: `1` on, `0` off |
+| `MIXXX_DB_PATH` | Mixxx database |
+| `MIXXX_BACKUP_DIR` | copy the database here before updates; no copy if not set |
+| `MIXXX_OLD_DUPES_DIR` | old duplicate files |
+
+## Self-update
+
+The built EXE files check GitHub Releases at most once a day and offer to install a new version. Each program sees only its own releases. The download is installed only if its SHA-256 matches `SHA256SUMS.txt` from the release; the old version is kept in `.update_backup`. Without the internet the check is skipped. To turn it off: `--no-update-check`, `MP3STANDARDIZER_UPDATE_CHECK=0` or `"update_check": false` in `settings.json`.
+
+## Limitations
+
+- MP3 only.
+- Without a tag the genre is guessed, and the album and year found online are sometimes those of a reissue.
+- Cues of two records are not combined during a merge.
+- The cover in the Mixxx database is not updated.
+- The online lookup sends the artist and title to Deezer, iTunes and MusicBrainz. Turn it off if you do not want that.
+
+Do not publish `mixxxdb.sqlite`, `rename_log.jsonl`, `settings.json` or the `reports` and `sessions` folders: they contain paths and data of your library.
+
+## License
+
+[MIT](LICENSE) © 2027 MP3 Standardizer contributors. Provided as is, without warranty. Keep your own backups.

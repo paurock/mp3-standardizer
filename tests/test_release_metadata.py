@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Тесты Windows VERSIONINFO и версии updater CLI."""
+"""Tests of Windows VERSIONINFO and the updater CLI version."""
 import io
 import os
 import sys
@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ['MP3STANDARDIZER_LANG'] = 'en'  # expected texts are in English
 
 from mp3standardizer import __version__  # noqa: E402
 from mp3standardizer.core.win_version import version_info_text, write_version_file  # noqa: E402

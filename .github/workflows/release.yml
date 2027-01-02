@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  # Changes of the packaging are built and tested without publishing
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+      - "mp3standardizer/__init__.py"
 
 permissions:
   contents: write
@@ -31,6 +37,7 @@ jobs:
           python -m pip install -e . pyinstaller
 
       - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         run: |
           $version = python -c "from mp3standardizer import __version__; print(__version__)"
@@ -41,77 +48,46 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Generate Windows version resources
-        shell: pwsh
-        run: |
-          python -c "from mp3standardizer.core.win_version import write_version_file; write_version_file('cli_version.txt', 'MP3 Standardizer command line', 'mp3std_cli', 'mp3std_cli.exe'); write_version_file('gui_version.txt', 'MP3 Standardizer graphical interface', 'mp3std_gui', 'mp3std_gui.exe'); write_version_file('updater_version.txt', 'MP3 Standardizer updater', 'mp3std_updater', 'mp3std_updater.exe')"
-
-      - name: Create PyInstaller entry point for CLI
-        shell: pwsh
-        run: |
-          @'
-          from mp3standardizer.cli import main
-
-          if __name__ == "__main__":
-              raise SystemExit(main())
-          '@ | Set-Content -Path entry_cli.py -Encoding utf8
-
-      - name: Create PyInstaller entry point for GUI
-        shell: pwsh
-        run: |
-          @'
-          from mp3standardizer.ui.pipeline_app import run_gui
-
-          if __name__ == "__main__":
-              run_gui(check_updates=True)
-          '@ | Set-Content -Path entry_gui.py -Encoding utf8
-
-      - name: Create PyInstaller entry point for updater
-        shell: pwsh
-        run: |
-          @'
-          from mp3standardizer.core.selfupdate import run_updater_cli
-          import sys
-
-          if __name__ == "__main__":
-              sys.exit(run_updater_cli())
-          '@ | Set-Content -Path entry_updater.py -Encoding utf8
-
-
-      - name: Build Windows CLI executable
-        run: >-
-          python -m PyInstaller --noconfirm --clean --onefile
-          --name mp3std_cli --version-file cli_version.txt --collect-submodules mp3standardizer entry_cli.py
-
-      - name: Build Windows GUI executable
-        run: >-
-          python -m PyInstaller --noconfirm --clean --onefile --windowed
-          --name mp3std_gui --version-file gui_version.txt --collect-submodules mp3standardizer entry_gui.py
-
-      - name: Build Windows updater executable
-        run: >-
-          python -m PyInstaller --noconfirm --clean --onefile
-          --name mp3std_updater --version-file updater_version.txt --collect-submodules mp3standardizer entry_updater.py
+      - name: Build the three programs
+        run: python packaging/build.py
 
       - name: Smoke test CLI executable
         shell: pwsh
         run: |
-          .\dist\mp3std_cli.exe --version
-          .\dist\mp3std_cli.exe doctor --json | Set-Content -Path doctor.json -Encoding utf8
+          .\dist\standardizer\mp3std_cli.exe --version
+          .\dist\standardizer\mp3std_cli.exe doctor --json | Set-Content -Path doctor.json -Encoding utf8
           python -c "import json; json.load(open('doctor.json', encoding='utf-8-sig'))"
 
-      - name: Smoke test GUI executable
+      - name: Smoke test GUI executables
         shell: pwsh
         run: |
-          if (-not (Test-Path .\dist\mp3std_gui.exe)) {
-            throw "GUI executable missing"
+          foreach ($program in @('standardizer\mp3std', 'renamer\mp3renamer', 'doctor\mp3doctor')) {
+            $env:MP3STANDARDIZER_DATA_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid())
+            $env:MP3STANDARDIZER_UPDATE_CHECK = '0'
+            $gui = (Resolve-Path ".\dist\${program}_gui.exe").Path
+            $cli = (Resolve-Path ".\dist\${program}_cli.exe").Path
+            $first = Start-Process $gui -WindowStyle Minimized -PassThru
+            $state = $null
+            foreach ($i in 1..60) {
+              Start-Sleep 1
+              $state = (& $cli doctor --json | ConvertFrom-Json).instance
+              if ($state.responding) { break }
+            }
+            if (-not $state.responding) { throw "$gui did not open its window" }
+            # a second launch shows the first window and exits
+            $second = Start-Process $gui -PassThru
+            if (-not $second.WaitForExit(30000)) { throw "The second copy of $gui keeps running" }
+            if ($second.ExitCode -ne 0) { throw "The second copy exited with code $($second.ExitCode)" }
+            $after = (& $cli doctor --json | ConvertFrom-Json).instance
+            if ($after.pid -ne $state.pid -or $after.window -notin 'normal', 'zoomed') { throw "Wrong window: $($after | ConvertTo-Json)" }
+            Get-Content "$env:MP3STANDARDIZER_DATA_DIR\events.log"
+            Stop-Process -Id $after.pid
           }
-          Write-Host "GUI executable present"
 
       - name: Smoke test updater executable
         shell: pwsh
         run: |
-          $exe = (Resolve-Path .\dist\mp3std_updater.exe).Path
+          $exe = (Resolve-Path .\dist\standardizer\mp3std_updater.exe).Path
           $psi = [System.Diagnostics.ProcessStartInfo]::new()
           $psi.FileName = $exe
           $psi.Arguments = '--version'
@@ -136,88 +112,108 @@ jobs:
           }
           Write-Host "Updater version command passed"
 
+      - name: Smoke test standalone renamer
+        shell: pwsh
+        run: |
+          $cli = '.\dist\renamer\mp3renamer_cli.exe'
+          & $cli --version
+          & $cli doctor --json | Set-Content -Path renamer.json -Encoding utf8
+          python -c "import json; json.load(open('renamer.json', encoding='utf-8-sig'))"
+          & $cli --lang ru --help
+          if ($LASTEXITCODE -ne 0) { throw "Renamer --help failed" }
+          & .\dist\renamer\mp3renamer_updater.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "Renamer updater --version failed" }
+
+      - name: Smoke test MP3 Doctor
+        shell: pwsh
+        run: |
+          $env:MP3STANDARDIZER_DATA_DIR = Join-Path $env:RUNNER_TEMP 'doctor'
+          $env:MIXXX_DB_PATH = Join-Path $env:RUNNER_TEMP 'mixxxdb.sqlite'
+          $env:MUSIC = Join-Path $env:RUNNER_TEMP 'Music'
+          New-Item -ItemType Directory $env:MUSIC | Out-Null
+          python -c "import os; from tests.helpers import make_library, make_mp3; m = os.environ['MUSIC']; make_mp3(m + '/a.mp3', 'Artist', 'song', 1); make_library(os.environ['MIXXX_DB_PATH'], m.replace(os.sep, '/'), {'a.mp3': {}})"
+          .\dist\standardizer\mp3std_cli.exe standardize $env:MUSIC --no-online
+          .\dist\doctor\mp3doctor_cli.exe heal --apply --yes
+          $state = .\dist\doctor\mp3doctor_cli.exe check --json | ConvertFrom-Json
+          if (-not $state.healthy) { throw "MP3 Doctor did not heal the library" }
+          & .\dist\doctor\mp3doctor_updater.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "Doctor updater --version failed" }
+
       - name: Verify Windows executable version resources
         shell: pwsh
         run: |
           $version = python -c "from mp3standardizer import __version__; print(__version__)"
-          foreach ($name in @('mp3std_cli.exe', 'mp3std_gui.exe', 'mp3std_updater.exe')) {
-            $path = Join-Path '.\\dist' $name
-            $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $path).Path)
-            $fileVersion = $info.FileVersion -replace '\.0$', ''
-            if ($info.ProductVersion -ne $version -or $fileVersion -ne $version) {
-              throw "$name version mismatch: Product=$($info.ProductVersion), File=$($info.FileVersion), package=$version"
+          $files = Get-ChildItem .\dist\standardizer\*.exe, .\dist\renamer\*.exe, .\dist\doctor\*.exe
+          if ($files.Count -ne 9) { throw "Expected 9 executables, got $($files.Count)" }
+          foreach ($file in $files) {
+            $info = $file.VersionInfo
+            if ($info.ProductVersion -ne $version -or $info.FileVersion -notin $version, "$version.0") {
+              throw "$($file.Name) version mismatch: Product=$($info.ProductVersion), File=$($info.FileVersion), package=$version"
             }
           }
-          Write-Host "All executable version resources match package version $version"
 
-      - name: Create checksums
-        shell: pwsh
+      - name: Take the release notes from the changelog
         run: |
-          $hashes = @()
-          foreach ($file in (Get-ChildItem .\dist\mp3std_*.exe)) {
-            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
-            $hashes += "$hash  $($file.Name)"
-          }
-          $hashes | Set-Content -Path .\dist\SHA256SUMS.txt -Encoding ascii
+          python -c "import re, mp3standardizer as m; t = open('CHANGELOG.md', encoding='utf-8').read(); open('dist/NOTES.md', 'w', encoding='utf-8').write(re.search(r'## \[' + re.escape(m.__version__) + r'\][^\n]*\n(.*?)(?=\n## \[)', t, re.S).group(1).strip())"
 
-      - name: Upload CLI artifact
+      - name: Upload executables
         uses: actions/upload-artifact@v4
         with:
-          name: mp3std_cli-windows
+          name: executables
           path: |
-            dist/mp3std_cli.exe
-            dist/SHA256SUMS.txt
+            dist/standardizer/*
+            dist/renamer/*
+            dist/doctor/*
+            dist/NOTES.md
 
-      - name: Upload GUI artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: mp3std_gui-windows
-          path: |
-            dist/mp3std_gui.exe
-
-      - name: Upload updater artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: mp3std_updater-windows
-          path: |
-            dist/mp3std_updater.exe
-            dist/SHA256SUMS.txt
-
+  # One tag publishes three separate releases from the same commit, so a fix in the
+  # shared core always reaches every program.
   publish-release:
+    if: startsWith(github.ref, 'refs/tags/')
     needs: build-windows
     runs-on: ubuntu-latest
     steps:
-      - name: Download CLI artifact
+      - name: Download executables
         uses: actions/download-artifact@v4
         with:
-          name: mp3std_cli-windows
+          name: executables
           path: dist
 
-      - name: Download GUI artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: mp3std_gui-windows
-          path: dist
-
-      - name: Download updater artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: mp3std_updater-windows
-          path: dist
-
-      - name: Combine checksums
+      - name: Verify checksums
         run: |
-          cd dist
-          sha256sum mp3std_gui.exe mp3std_cli.exe mp3std_updater.exe > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          (cd dist/standardizer && sha256sum -c SHA256SUMS.txt)
+          (cd dist/renamer && sha256sum -c SHA256SUMS.txt)
+          (cd dist/doctor && sha256sum -c SHA256SUMS.txt)
 
-      - name: Publish GitHub Release
+      - name: Publish MP3 Renamer (standalone)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: renamer-${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: MP3 Renamer ${{ github.ref_name }} (standalone, without Mixxx)
+          body: |
+            Standardizes MP3 names and tags on disk. Does not use or change the Mixxx database.
+            For the version with the Mixxx database update see MP3 Standardizer ${{ github.ref_name }}.
+          make_latest: false
+          files: dist/renamer/*
+
+      - name: Publish MP3 Doctor
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: doctor-${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: MP3 Doctor ${{ github.ref_name }} (checks and heals the Mixxx database)
+          body: |
+            Checks that the Mixxx database matches the files on the disk and repairs it: moved and renamed files, traces of interrupted runs, duplicates after a Mixxx rescan. Cues, playlists, rating and history are kept.
+            To rename files see MP3 Renamer; MP3 Standardizer ${{ github.ref_name }} does both.
+          make_latest: false
+          files: dist/doctor/*
+
+      - name: Publish MP3 Standardizer
         uses: softprops/action-gh-release@v2
         with:
           name: MP3 Standardizer ${{ github.ref_name }}
+          body_path: dist/NOTES.md
           generate_release_notes: true
-          files: |
-            dist/mp3std_gui.exe
-            dist/mp3std_cli.exe
-            dist/mp3std_updater.exe
-            dist/SHA256SUMS.txt
+          make_latest: true
+          files: dist/standardizer/*

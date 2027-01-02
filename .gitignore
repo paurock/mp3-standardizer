@@ -5,7 +5,7 @@ __pycache__/
 .venv/
 venv/
 
-# Личные данные и резервные копии
+# Personal data and backups
 settings.json
 rename_log.jsonl
 *.sqlite
@@ -15,15 +15,16 @@ rename_log.jsonl
 *.db
 backup/
 MixxxDB_backup/
-MP3Standardizer_старые_файлы/
-слитые_файлы/
+MP3Standardizer_old_files/
+merged_files/
+sessions/
 
-# Отчёты и журналы запусков
+# Run reports and logs
 *.log
-отчёт.txt
+report.txt
 update_report_*.txt
 
-# ОС и редакторы
+# OS and editors
 Thumbs.db
 desktop.ini
 .DS_Store
@@ -31,7 +32,12 @@ desktop.ini
 .vscode/
 *.swp
 
-# Тестовые и временные файлы
+# Test and temporary files
 /tmp/
 /test/
 /tests/tmp/
+
+# Build results
+/build/
+/dist/
+*.egg-info/

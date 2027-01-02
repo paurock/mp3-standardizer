@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Проверка слоёв: ядро импортируется без Tkinter; старые обёртки импортируются."""
+"""Layer checks: the core imports without Tkinter; the old wrappers import."""
 import os
 import subprocess
 import sys
@@ -36,7 +36,7 @@ class LayerTests(unittest.TestCase):
         )
         res = subprocess.run([sys.executable, '-c', code], cwd=ROOT, capture_output=True, text=True)
         if 'No module named \'tkinter\'' in res.stderr:
-            self.skipTest('tkinter недоступен')
+            self.skipTest('tkinter is unavailable')
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(res.stdout.strip(), 'ok')
 

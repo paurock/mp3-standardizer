@@ -1,25 +1,38 @@
 # -*- coding: utf-8 -*-
-"""Работа с базой Mixxx и журналом переименований (общий модуль ядра).
+"""Access to the Mixxx database.
 
-Содержит:
-  * MixxxDB — чтение библиотеки Mixxx (только чтение);
-  * delete_track_rows, sqlite_backup, append_jsonl, load_jsonl, unique_dest_path;
-  * преобразования путей (to_db_path / from_db_path / norm_key), общие для всех ОС.
+Contains:
+  * MixxxDB - reads the Mixxx library (read only);
+  * MixxxLibrary - MixxxDB as the library interface used by the standardizer;
+  * delete_track_rows, sqlite_backup.
 
-Пути по умолчанию, проверка «запущен ли Mixxx» и время добавления файла
-живут в mp3standardizer.core.paths и реэкспортируются здесь для удобства.
+Path and JSONL helpers live in mp3standardizer.core.fsutil; default paths, the
+"is Mixxx running" check and the file added time live in mp3standardizer.core.paths.
+Both are re-exported here for convenience.
 """
 import hashlib
-import json
-import ntpath
 import os
-import posixpath
-import shutil
 import sqlite3
+import time
 import urllib.parse
 
-from .. import __version__  # noqa: F401  (совместимость: mx.__version__)
-from .paths import (  # noqa: F401  (реэкспорт)
+from .. import __version__  # noqa: F401  (compatibility: mx.__version__)
+from ..i18n import tr
+from .fsutil import (  # noqa: F401  (re-export)
+    append_jsonl,
+    from_db_path,
+    is_under_any_root,
+    is_under_root,
+    load_jsonl,
+    move_file_to_folder,
+    norm_key,
+    path_basename,
+    path_dirname,
+    to_db_path,
+    unique_dest_path,
+)
+from .session import RunInterrupted
+from .paths import (  # noqa: F401  (re-export)
     default_db_backup_dir,
     default_mixxx_db,
     default_old_dupes_dir,
@@ -28,54 +41,8 @@ from .paths import (  # noqa: F401  (реэкспорт)
 )
 
 
-def norm_key(path):
-    """Нормализовать путь для сравнения независимо от ОС, на которой запущен код."""
-    if not path:
-        return ''
-    value = str(path)
-    drive, _ = ntpath.splitdrive(value)
-    is_windows = bool(drive) or value.startswith('\\\\')
-    if is_windows:
-        return ntpath.normcase(ntpath.normpath(value)).replace('\\', '/')
-    return posixpath.normpath(value)
-
-
-def to_db_path(path):
-    """Путь в формате, в котором его хранит Mixxx: F:/... с прямыми слэшами."""
-    p = os.path.abspath(path).replace('\\', '/')
-    if len(p) >= 2 and p[1] == ':':
-        p = p[0].upper() + p[1:]
-    return p
-
-
-def from_db_path(path):
-    """Путь из базы в обычный путь ОС."""
-    return os.path.normpath(str(path))
-
-
-def path_basename(path):
-    return os.path.basename(str(path).replace('\\', '/').rstrip('/'))
-
-
-def path_dirname(path):
-    d = os.path.dirname(str(path).replace('\\', '/').rstrip('/'))
-    return to_db_path(d) if d else ''
-
-
-def is_under_root(path, root_key):
-    k = norm_key(path)
-    r = norm_key(root_key)
-    if not r.endswith('/'):
-        r += '/'
-    return k == r.rstrip('/') or k.startswith(r)
-
-
-def is_under_any_root(path, roots):
-    return any(is_under_root(path, r) for r in roots or [])
-
-
 def read_mp3_info(path):
-    """Ленивый импорт парсера из ядра стандартизации, чтобы не дублировать код ID3/MP3."""
+    """Lazily import the parser from the standardization core to avoid duplicating ID3/MP3 code."""
     from . import standardize
     return standardize.read_mp3_info(path)
 
@@ -85,13 +52,13 @@ def audio_md5_info(info):
 
 
 def audio_md5_file(path):
-    """MD5 именно аудиоданных (без тегов), тем же способом, что и стандартизатор."""
+    """MD5 of the audio data only (without tags), computed the same way as in the standardizer."""
     info = read_mp3_info(path)
     return audio_md5_info(info), info
 
 
 def extra_text(info, fid):
-    """Текст полезного кадра из info['extras'] (TPE2/TCOM/TIT1 и т.п.)."""
+    """Text of a useful frame from info['extras'] (TPE2/TCOM/TIT1 etc.)."""
     from . import standardize
     for fid_, body in info.get('extras') or []:
         if fid_ == fid:
@@ -110,7 +77,7 @@ def _open_ro(path):
 
 
 class MixxxDB:
-    """Чтение библиотеки Mixxx (только чтение)."""
+    """Read the Mixxx library (read only)."""
 
     def __init__(self, path=None):
         self.path = os.path.abspath(path or default_mixxx_db())
@@ -125,7 +92,7 @@ class MixxxDB:
             except Exception as e:
                 self.error = str(e)
         else:
-            self.error = f'база Mixxx не найдена: {self.path}'
+            self.error = tr('Mixxx database not found: {path}', path=self.path)
 
     def close(self):
         try:
@@ -137,10 +104,14 @@ class MixxxDB:
 
     def _ensure_con(self):
         if self.con is None:
-            raise RuntimeError(self.error or 'база Mixxx недоступна')
+            raise RuntimeError(self.error or tr('Mixxx database is unavailable'))
 
     def roots(self):
-        """Корни библиотеки: из directories, иначе из папок track_locations."""
+        """Library roots: from directories, otherwise from the track_locations folders.
+
+        The letter case is kept: paths found under a root go to the database, and
+        Mixxx compares them case-sensitively.
+        """
         if self._roots is not None:
             return self._roots
         self._ensure_con()
@@ -149,7 +120,7 @@ class MixxxDB:
             for r in self.con.execute("SELECT directory FROM directories"):
                 p = r[0]
                 if p:
-                    k = norm_key(p)
+                    k = str(p).replace('\\', '/')
                     if not k.endswith('/'):
                         k += '/'
                     roots.append(k)
@@ -158,19 +129,19 @@ class MixxxDB:
         if not roots:
             try:
                 for r in self.con.execute("SELECT DISTINCT directory FROM track_locations WHERE directory IS NOT NULL AND directory != ''"):
-                    k = norm_key(r[0])
-                    # корень диска, например f:/
+                    k = str(r[0]).replace('\\', '/')
+                    # drive root, for example f:/
                     if len(k) >= 2 and k[1] == ':':
-                        # используем общий корень диска, чтобы новые папки тоже подходили
+                        # use the common drive root so that new folders match too
                         roots.append(k[:3] if len(k) >= 3 and k[2] == '/' else k + '/')
             except Exception:
                 pass
-        # уникальные
+        # unique values
         seen = set()
         out = []
         for r in roots:
-            if r not in seen:
-                seen.add(r)
+            if norm_key(r) not in seen:
+                seen.add(norm_key(r))
                 out.append(r)
         self._roots = out
         return out
@@ -197,7 +168,7 @@ class MixxxDB:
         return self.find_location_by_path(path) is not None
 
     def get_track(self, path=None, loc_id=None):
-        """Строка track_locations + library (если есть) по пути или id локации."""
+        """track_locations row + library row (if any) by path or location id."""
         self._ensure_con()
         if loc_id is None:
             loc = self.find_location_by_path(path)
@@ -214,7 +185,7 @@ class MixxxDB:
         return out
 
     def get_track_full(self, path=None, loc_id=None):
-        """Всё, что нужно для сравнения конфликтов и отчётов."""
+        """Everything needed for comparing conflicts and for reports."""
         tr = self.get_track(path=path, loc_id=loc_id)
         if not tr:
             return None
@@ -246,7 +217,7 @@ class MixxxDB:
             full['analysis_count'] = self.con.execute("SELECT COUNT(*) FROM track_analysis WHERE track_id=?", (tr['loc_id'],)).fetchone()[0]
         except Exception:
             pass
-        # хэши blobs для сравнения beatgrid/key
+        # blob hashes for comparing beatgrid/key
         for k in ('beats', 'keys', 'wavesummaryhex', 'coverart_digest'):
             v = libd.get(k)
             full[k + '_hash'] = (hashlib.sha1(v).hexdigest() if isinstance(v, (bytes, bytearray)) else '')
@@ -259,8 +230,28 @@ class MixxxDB:
         pass
 
 
+class MixxxLibrary(MixxxDB):
+    """The Mixxx library as seen by the standardizer (see core.library)."""
+
+    name = 'Mixxx'
+    _next_check = 0.0
+
+    def check_ready(self):
+        if is_mixxx_running() is not False:
+            raise SystemExit(tr('Mixxx is running. Close Mixxx and repeat the standardization.'))
+
+    def check_still_ready(self):
+        """Notice Mixxx started in the middle of a run (checked at most twice a minute)."""
+        if time.monotonic() < self._next_check:
+            return
+        self._next_check = time.monotonic() + 30
+        if is_mixxx_running() is True:
+            raise RunInterrupted(tr('Mixxx was started during the run, so the run was stopped. Close Mixxx and '
+                                    'continue the run; then use “Check and heal” to repair the library.'))
+
+
 def delete_track_rows(con_rw, loc_id):
-    """Удалить трек и связанные строки (для слияния). Возвращает сводку удалённого."""
+    """Delete a track and its related rows (for a merge). Returns a summary of what was deleted."""
     info = {'loc_id': loc_id, 'lib_id': None, 'cues': 0, 'playlists': 0, 'crates': 0, 'analysis': 0,
             'library': 0, 'location': 0}
     con_rw.row_factory = sqlite3.Row
@@ -283,7 +274,7 @@ def delete_track_rows(con_rw, loc_id):
 
 
 def sqlite_backup(src_db, dst_path):
-    """Копия базы через SQLite backup API (корректно и при WAL)."""
+    """Copy the database through the SQLite backup API (also correct with WAL)."""
     os.makedirs(os.path.dirname(os.path.abspath(dst_path)), exist_ok=True)
     src = sqlite3.connect(os.path.abspath(src_db))
     try:
@@ -296,51 +287,3 @@ def sqlite_backup(src_db, dst_path):
         src.close()
 
 
-def append_jsonl(path, obj):
-    """Атомарно дописать одну JSON-строку и сбросить на диск."""
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    line = json.dumps(obj, ensure_ascii=False, separators=(',', ':')) + '\n'
-    with open(path, 'a', encoding='utf-8', newline='\n') as f:
-        f.write(line)
-        f.flush()
-        try:
-            os.fsync(f.fileno())
-        except Exception:
-            pass
-
-
-def load_jsonl(path):
-    out = []
-    if not path or not os.path.isfile(path):
-        return out
-    with open(path, 'r', encoding='utf-8-sig', errors='replace') as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                o = json.loads(line)
-            except Exception:
-                continue
-            if isinstance(o, dict):
-                out.append(o)
-    return out
-
-
-def unique_dest_path(folder, filename):
-    """Свободное имя в папке (для перемещения дубликатов/слияний)."""
-    os.makedirs(folder, exist_ok=True)
-    base, ext = os.path.splitext(filename)
-    cand = os.path.join(folder, filename)
-    k = 2
-    while os.path.exists(cand):
-        cand = os.path.join(folder, f'{base} ({k}){ext}')
-        k += 1
-    return cand
-
-
-def move_file_to_folder(src, dst_folder):
-    """Перенести файл в папку (междисковый перенос — копия+удаление)."""
-    dst = unique_dest_path(dst_folder, os.path.basename(src))
-    shutil.move(src, dst)
-    return dst

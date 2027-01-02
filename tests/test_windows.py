@@ -1,0 +1,241 @@
+# -*- coding: utf-8 -*-
+"""Smoke tests of the windows. Skipped without Tkinter or a display."""
+import gc
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ['MP3STANDARDIZER_LANG'] = 'en'
+
+try:
+    import tkinter as tk
+    _root = tk.Tk()
+    _root.destroy()
+except Exception as ex:
+    raise unittest.SkipTest(f'no display: {ex}')
+
+from mp3standardizer import i18n  # noqa: E402
+from mp3standardizer.core import mixxx as mx  # noqa: E402
+from mp3standardizer.core import standardize as sd  # noqa: E402
+from mp3standardizer.core.session import unfinished_sessions  # noqa: E402
+from mp3standardizer.ui import heal_dialog, pipeline_app, standardizer_app, window_state  # noqa: E402
+from tests.helpers import make_library, make_mp3  # noqa: E402
+
+
+SHOWN = 'normal'
+VISIBLE = ('normal', 'zoomed') if sys.platform == 'darwin' else ('normal',)
+
+
+class WindowTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(gc.collect)  # free Tk objects in this thread, not in a worker of another test
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.addCleanup(i18n.set_language, 'en')
+        self.music = os.path.join(self.dir, 'music')
+        os.makedirs(self.music)
+        for number in range(3):
+            make_mp3(os.path.join(self.music, f'f{number}.mp3'), 'Artist', f'song {number}', number)
+        db = os.path.join(self.dir, 'mixxxdb.sqlite')
+        make_library(db, mx.to_db_path(self.music), {})
+        env = {'MP3STANDARDIZER_DATA_DIR': os.path.join(self.dir, 'data'), 'MIXXX_DB_PATH': db,
+               'MIXXX_BACKUP_DIR': os.path.join(self.dir, 'bak')}
+        for patcher in (mock.patch.dict(os.environ, env),
+                        mock.patch.object(mx, 'is_mixxx_running', return_value=False),
+                        mock.patch.object(pipeline_app.messagebox, 'askyesno', return_value=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def open_pipeline(self):
+        root = tk.Tk()
+        self.addCleanup(self.close_root, root)
+        app = pipeline_app.PipelineApp(root)
+        app.source_type, app.source_folder = 'folder', self.music
+        app.online_var.set(False)
+        app._rescan_source()
+        return root, app
+
+    @staticmethod
+    def close_root(root):
+        try:
+            root.destroy()
+        except tk.TclError:
+            pass  # closed by the test
+
+    def wait(self, root, app):
+        deadline = time.time() + 20
+        while app.running and time.time() < deadline:
+            root.update()
+            time.sleep(0.01)
+        self.assertFalse(app.running)
+
+    def test_language_switch_keeps_the_selection(self):
+        root, app = self.open_pipeline()
+        app._toggle_row('f1')
+        i18n.save_language('ru')
+        app._rebuild()
+        root.update()
+        self.assertEqual(app.next_btn.cget('text'), 'Далее')
+        self.assertEqual(app.checked, {'f0', 'f2'})
+        app._on_close()
+
+    def test_full_run(self):
+        root, app = self.open_pipeline()
+        app._start_run()
+        self.wait(root, app)
+        self.assertEqual(sorted(os.listdir(self.music)), [f'Artist - Song {n}.mp3' for n in range(3)])
+        self.assertEqual(unfinished_sessions(), [])
+        app._on_close()
+
+    def test_closing_while_working_then_continuing(self):
+        root, app = self.open_pipeline()
+        app._start_run()
+        app._on_close()  # confirmed by the mocked question
+        deadline = time.time() + 20
+        while not app.closed and time.time() < deadline:
+            root.update()
+            time.sleep(0.01)
+        self.assertTrue(app.closed)
+        self.assertEqual(len(unfinished_sessions()), 1)
+        root, app = self.open_pipeline()
+        app.check_state()
+        root.update()
+        self.assertTrue(app.banner.winfo_manager())
+        app.banner_continue.invoke()
+        self.wait(root, app)
+        self.assertEqual(sorted(os.listdir(self.music)), [f'Artist - Song {n}.mp3' for n in range(3)])
+        app._on_close()
+
+    def pump(self, root, condition, seconds=20):
+        deadline = time.time() + seconds
+        while not condition() and time.time() < deadline:
+            root.update()
+            time.sleep(0.01)
+        self.assertTrue(condition())
+
+    def test_healing_window(self):
+        for name in os.listdir(self.music):  # a database that lags behind the log
+            con = sqlite3.connect(os.environ['MIXXX_DB_PATH'])
+            con.execute('INSERT INTO track_locations (location, filename, directory) VALUES (?, ?, ?)',
+                        (mx.to_db_path(os.path.join(self.music, name)), name, mx.to_db_path(self.music)))
+            con.commit()
+            con.close()
+        sd.process_folder(self.music, online=False, log=lambda _m: None)
+        root, app = self.open_pipeline()
+        app.check_state()
+        self.pump(root, lambda: app.banner.winfo_manager())
+        app.open_heal()
+        dialog = next(w for w in root.winfo_children() if w.winfo_class() == 'Toplevel')
+        heal_button = next(w for w in _all_widgets(dialog) if w.winfo_class() == 'TButton'
+                           and w.cget('text') == 'Heal')
+        text = next(w for w in _all_widgets(dialog) if w.winfo_class() == 'Text')
+        self.pump(root, lambda: str(heal_button.cget('state')) == 'normal')
+        heal_button.invoke()
+        self.pump(root, lambda: 'Healing is finished' in text.get('1.0', 'end'))
+        self.assertTrue(heal_dialog.heal.is_healthy(heal_dialog.heal.diagnose()))
+        dialog.destroy()
+        app._on_close()
+
+    def test_conflict_dialog_of_a_minimized_window_is_shown(self):
+        make_mp3(os.path.join(self.music, 'f8.mp3'), 'Artist', 'song 1', 8)
+        root, app = self.open_pipeline()
+        app.db_var.set(False)
+        root.update()
+        root.iconify()
+        root.update()
+        if root.state() != 'iconic':
+            self.skipTest('the display cannot minimize windows')
+        seen, deadline = [], time.time() + 10
+
+        def answer():
+            dialog = root.grab_current()
+            # macOS animates the restoring
+            if dialog is None or (root.state() == 'iconic' and time.time() < deadline):
+                root.after(50, answer)
+                return
+            root.update()
+            seen.append((SHOWN if root.state() in VISIBLE else root.state(), bool(dialog.winfo_viewable())))
+            next(w for w in _all_widgets(dialog) if w.winfo_class() == 'TButton'
+                 and w.cget('text').startswith('Keep both')).invoke()
+        root.after(50, answer)
+        app._start_run()
+        self.wait(root, app)
+        self.assertEqual(seen, [(SHOWN, True)])
+        self.assertEqual(len(os.listdir(self.music)), 4)
+        app._on_close()
+
+    @unittest.skipIf(sys.platform == 'darwin', 'macOS reports any window that fills the screen as zoomed')
+    def test_window_is_restored_the_way_it_was(self):
+        root, app = self.open_pipeline()
+        window_state.remember_state(root)
+        for state in ('normal', 'zoomed'):
+            try:
+                root.state(state)
+            except tk.TclError:
+                continue  # X11 has no such state
+            root.update()
+            for _ in range(10):
+                root.iconify()
+                root.update()
+                window_state.bring_to_front(root)
+                self.pump(root, lambda: root.state() == state, 5)
+        app._on_close()
+
+    def test_stop_button(self):
+        root, app = self.open_pipeline()
+        app._start_run()
+        app.stop_btn.invoke()
+        self.wait(root, app)
+        self.assertEqual(len(unfinished_sessions()), 1)
+        self.assertEqual(app.next_btn.cget('text'), 'Continue from where it stopped')
+        app.next_btn.invoke()
+        self.wait(root, app)
+        self.assertEqual(unfinished_sessions(), [])
+        app._on_close()
+
+    def test_standalone_window(self):
+        real = tk.Tk
+        seen = []
+
+        def make_root():
+            root = real()
+
+            def act():
+                buttons = [w for w in _all_widgets(root) if w.winfo_class() in ('TButton', 'TCheckbutton')]
+                seen.extend(str(w.cget('text')) for w in buttons)
+                next(w for w in buttons if w.cget('text') == 'Look up album / year / genre / cover '
+                     'in Deezer and iTunes').invoke()
+                next(w for w in buttons if w.cget('text') == 'Standardize').invoke()
+            root.after(300, act)
+            return root
+
+        def done(*_args, **_kwargs):
+            self.shown = True
+            root = tk._default_root
+            root.after(50, root.destroy)
+
+        with mock.patch.object(tk, 'Tk', make_root), \
+                mock.patch('tkinter.messagebox.showinfo', side_effect=done):
+            try:
+                standardizer_app.run_gui(self.music)
+            except tk.TclError:
+                pass  # the window was destroyed by the test itself
+        self.assertTrue(self.shown)
+        self.assertFalse([text for text in seen if 'Mixxx' in text])
+        self.assertEqual(sorted(os.listdir(self.music)), [f'Artist - Song {n}.mp3' for n in range(3)])
+
+
+def _all_widgets(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from _all_widgets(child)
+
+
+if __name__ == '__main__':
+    unittest.main()

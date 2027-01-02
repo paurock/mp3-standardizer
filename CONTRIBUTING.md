@@ -1,57 +1,68 @@
-# Участие в разработке
+# Contributing
 
-Спасибо за интерес к проекту!
+Code, comments, documentation and commit messages are in English. Interface text is English in the code and translated through language packs.
 
-## Как сообщить об ошибке
+## Reporting a bug
 
-Создайте issue и приложите:
+Open an issue with the program name and version (`--version`), the Python version if you run from source, the Mixxx version, the steps to reproduce and the error text. Leave out personal paths and do not attach your music database.
 
-- версию утилиты (`--version`) и версию Python;
-- версию Mixxx и схему базы (`PRAGMA user_version` в `mixxxdb.sqlite`);
-- шаги воспроизведения;
-- вывод консоли/текст ошибки **без личных путей и без содержимого вашей базы**;
-- если возможно — минимальный пример на копии базы (не прикладывайте оригинальную библиотеку).
+## Proposing a change
 
-## Как предложить изменение
+1. Create a branch from `main`.
+2. Test **only on copies** of the database and folders, never on your working library.
+3. Run the checks:
 
-1. Сделайте fork репозитория и создайте ветку от `main`.
-2. Вносите изменения в код и документацию.
-3. Проверяйте изменения **только на копиях базы и тестовых папках** с MP3 — не используйте свою рабочую библиотеку.
-4. Для изменений в логике обновления базы приложите описание сценария и результат проверки:
-   - `python -m py_compile mp3standardizer/core/standardize.py mp3standardizer/core/updater.py mp3standardizer/core/pipeline.py mp3standardizer/ui/theme.py mp3standardizer/ui/file_picker.py mp3standardizer/ui/conflict_dialog.py`;
-   - предпросмотр `mp3standardizer update-db --cli --db <копия> --log <тестовый журнал>`;
-   - применение на копии и `PRAGMA integrity_check`.
-5. Откройте pull request с кратким описанием и списком проверок.
+   ```shell
+   python -m unittest discover -s tests
+   python tools/i18n_tool.py check
+   ```
 
-## Архитектура
+4. Open a pull request with a short description and the checks you ran.
 
-Проект разделён на слои:
+## Architecture
 
-- **`mp3standardizer/core/`** — ядро (стандартная библиотека Python, без Tkinter): стандартизация, обновление базы, пайплайн, кроссплатформенные пути.
-- **`mp3standardizer/cli.py`** — командная строка `mp3std` / `python -m mp3standardizer` (Windows, Linux, macOS).
-- **`mp3standardizer/ui/`** — окна Tkinter под Windows (тема Windows, нативный выбор файлов). Чтобы добавить другой платформу (Linux, macOS), создайте новый модуль в `ui/` (например, `ui/gtk_app.py` или `ui/native_macos.py`) и обновите точку входа в `cli.py` — ядру менять не нужно.
-- **`mp3standardizer/`** — пакет-обёртка: `__init__.py`, `__main__.py`, `cli.py`, а также старые точки входа в корне (`standardize_names.py`, `mixxx_path_updater.py`, `mp3_pipeline.py`, `mixxx_lib.py`, `ui_theme.py`) оставлены для обратной совместимости с `.cmd` ярлыками.
+- `mp3standardizer/core/`: the core, standard library only, no Tkinter.
+  - Shared by both programs: `standardize`, `session` (journal for resuming), `instance` (one window, one writer), `fsutil`, `library`, `files`, `paths`, `settings`, `product`, `selfupdate`.
+  - MP3 Standardizer only: `mixxx`, `updater`, `heal`, `audit`, `pipeline` (MP3 Doctor uses all but `pipeline`).
+- `mp3standardizer/cli_common.py`: command-line code shared by both programs; `cli.py` is `mp3std`.
+- `mp3standardizer/renamer/`: entry points of MP3 Renamer. **It must not import the Mixxx modules, directly or indirectly.** `tests/test_renamer.py` checks this, and the build excludes them.
+- `mp3standardizer/doctor/`: entry points of MP3 Doctor; its window is `ui/doctor_app.py`.
+- `mp3standardizer/ui/`: Tkinter windows.
+- `mp3standardizer/i18n.py`, `locales/`: languages.
+- `packaging/`: EXE build.
 
-Старые файлы в корне (`standardize_names.py`, `mixxx_path_updater.py`, `mp3_pipeline.py`, `mixxx_lib.py`, `ui_theme.py`, `.cmd`) остались как совместимые точки входа.
+**One repository, one branch, one version.** Do not keep a branch per program: every fix would have to be copied. Fix standardization in `core/standardize.py` and MP3 Renamer and MP3 Standardizer get it; fix healing in `core/heal.py` and MP3 Doctor and MP3 Standardizer get it. The core learns about a DJ library only through the interface in `core/library.py`.
 
-## Стиль кода
+Before changing a file, `process_folder` writes an intent to the session journal. When you add a step that changes files, add it to the intent and to `settle_intent()`. `tests/test_resume.py` kills the process at every step and compares the result with an uninterrupted run.
 
-- Python 3.8+, только стандартная библиотека (Tkinter нужен только для окна).
-- Без сторонних зависимостей без необходимости.
-- Текст интерфейса и сообщений — на русском; имена функций и переменных — на английском.
-- Не коммитьте `mixxxdb.sqlite`, `*.jsonl`, `backup/`, `MixxxDB_backup`, `MP3Standardizer_старые_файлы`, `settings.json`, `__pycache__/` и личные пути.
+Code that changes files, the log or the database runs inside `core.instance.work_lock()`. Every window starts through `ui/single_instance.py`, and questions are shown with `ui/dialogs.py`, not `tkinter.messagebox`: otherwise a minimized window waits for an answer nobody can see.
 
-## Лицензия
+Do not add copies of user files. The database is changed only inside the transaction of `updater.apply_plan()`.
 
-Отправляя изменения, вы соглашаетесь, что они распространяются на условиях MIT License (см. `LICENSE`).
+The scripts in the repository root (`standardize_names.py`, `mixxx_path_updater.py`, `mp3_pipeline.py`, `mixxx_lib.py`, `ui_theme.py`) are kept for compatibility.
 
-## Стиль кода
+## Translations
 
-- Python 3.8+, только стандартная библиотека (Tkinter нужен только для окна).
-- Без сторонних зависимостей без необходимости.
-- Текст интерфейса и сообщений — на русском; имена функций и переменных — на английском.
-- Не коммитьте `mixxxdb.sqlite`, `*.jsonl`, `backup/`, `settings.json`, `__pycache__/` и личные пути.
+1. Create the pack:
 
-## Лицензия
+   ```shell
+   python tools/i18n_tool.py update de "Deutsch"
+   ```
 
-Отправляя изменения, вы соглашаетесь, что они распространяются на условиях MIT License (см. `LICENSE`).
+   Without the repository, copy [`locales/ru.json`](mp3standardizer/locales/ru.json), change `code` and `name`, and replace the values.
+2. Translate the values in `mp3standardizer/locales/de.json`. Do not change the keys. Keep the placeholders in braces (`{count}`, `{path}`) exactly as they are; their order may change. Keep the line breaks and the spaces at the ends.
+3. Add yourself to `authors`.
+4. Try it: put the file in the `locales` folder of the data folder (`mp3std doctor` prints the path) or run from source with `--lang de`.
+5. Run `python tools/i18n_tool.py check` and open a pull request, or distribute the file yourself: users only need to copy it.
+
+In the code, wrap interface text in `tr('Found: {count}', count=n)` with a literal string, not an f-string. Mark module-level constants with `N_()` and call `tr()` when showing them. Then run `python tools/i18n_tool.py update ru` and translate the new messages.
+
+## Releasing
+
+Update the version in `pyproject.toml` and `mp3standardizer/__init__.py` and the changelog, then push the tag `vX.Y.Z`. The workflow builds the three programs and publishes three releases: `vX.Y.Z` (MP3 Standardizer), `renamer-vX.Y.Z` (MP3 Renamer) and `doctor-vX.Y.Z` (MP3 Doctor). The release text is the section of the version in `CHANGELOG.md`. Pull requests that change `packaging/`, the version or the release workflow build and test the EXE files without publishing. Locally: `python packaging/build.py`.
+
+## Code style
+
+Python 3.8+, standard library where possible. Do not commit databases, logs, backups, `settings.json` or personal paths.
+
+By submitting changes you agree to distribute them under the MIT License.

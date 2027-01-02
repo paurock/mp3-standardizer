@@ -1,26 +1,28 @@
 # -*- coding: utf-8 -*-
-"""Автообновление приложения из GitHub Releases (mp3standardizer).
+"""Application self-update from GitHub Releases.
 
-Модуль ядра: только стандартная библиотека, без Tkinter. Используется CLI
-(``mp3std --check-updates``), окном (``ui/pipeline_app.py``) и отдельным
-updater-EXE (``mp3std_updater.exe``, см. ``run_updater_cli``).
+Core module: standard library only, no Tkinter. Used by the CLI
+(``--check-updates``), by the windows (``ui/update_dialog.py``) and by the separate
+updater EXE (see ``run_updater_cli``). The full and the standalone programs
+are published as separate releases; core/product.py says which release tags
+and EXE names belong to the running program.
 
-Что делает:
-  * ``check_update``      — последний стабильный релиз GitHub (draft и
-    prerelease игнорируются), сравнение версий;
-  * ``prepare_update``   — скачивание EXE релиза во временный файл с проверкой
-    SHA-256 по ассету ``SHA256SUMS.txt`` (нет суммы или не совпала — установка
-    запрещена);
-  * ``UpdateLock``       — защита от одновременного запуска нескольких обновлений;
-  * ``install_update``    — замена EXE с бэкапом старой версии и откатом при сбое;
-  * ``run_updater_cli``   — логика отдельного updater-EXE: дождаться выхода
-    основного процесса, заменить EXE, запустить новую версию.
+What it does:
+  * ``check_update``    - latest stable GitHub release (drafts and prereleases
+    are ignored), version comparison;
+  * ``prepare_update``  - downloads the release EXE to a temporary file and checks
+    its SHA-256 against the ``SHA256SUMS.txt`` asset (a missing or different
+    checksum forbids the installation);
+  * ``UpdateLock``      - prevents several updates from running at once;
+  * ``install_update``  - replaces the EXE, backs up the old version, rolls back on failure;
+  * ``run_updater_cli`` - logic of the separate updater EXE: wait for the main
+    process to exit, replace the EXE, start the new version.
 
-Безопасность: только HTTPS, только официальный репозиторий GitHub, из релиза
-берётся только наш собственный EXE после сверки контрольной суммы; никакого
-произвольного кода из GitHub не загружается и не выполняется. Приложение при
-отсутствии интернета работает штатно — все сетевые ошибки превращаются в
-``UpdateError`` и не прерывают запуск.
+Security: HTTPS only, the official GitHub repository only, and only our own EXE
+is taken from a release after its checksum is verified; no arbitrary code is
+downloaded from GitHub or executed. Without an internet connection the
+application works normally: all network errors become ``UpdateError`` and do
+not interrupt startup.
 """
 import argparse
 import hashlib
@@ -36,51 +38,51 @@ import time
 import urllib.error
 import urllib.request
 
-from . import paths
+from ..i18n import tr
+from . import paths, product
 
-try:  # сравнение версий по PEP 440; запасной вариант — числовые кортежи
+try:  # PEP 440 version comparison; numeric tuples are the fallback
     from packaging.version import Version as _PkgVersion
-except Exception:  # packaging не установлен (запуск из исходников без зависимостей)
+except Exception:  # packaging is not installed (running from source without dependencies)
     _PkgVersion = None
 
-# Репозиторий и адреса (только HTTPS).
+# Repository and addresses (HTTPS only).
 GITHUB_REPO = 'paurock/mp3-standardizer'
 API_RELEASES_URL = f'https://api.github.com/repos/{GITHUB_REPO}/releases'
 RELEASES_PAGE_URL = f'https://github.com/{GITHUB_REPO}/releases'
 
-# Имя ассета с контрольными суммами в каждом релизе.
+# Name of the checksum asset in every release.
 CHECKSUMS_ASSET = 'SHA256SUMS.txt'
 
-# Основные EXE-файлы релиза (GUI для пользователей, CLI для серверов/агентов).
-GUI_ASSET = 'mp3std_gui.exe'
-CLI_ASSET = 'mp3std_cli.exe'
-UPDATER_ASSET = 'mp3std_updater.exe'
+# EXE files of the full program (the standalone renamer has its own, see core/product.py).
+GUI_ASSET = product.STANDARDIZER.gui_asset
+CLI_ASSET = product.STANDARDIZER.cli_asset
+UPDATER_ASSET = product.STANDARDIZER.updater_asset
 
-# Таймауты (сек): короткая проверка при запуске не должна задерживать работу.
-STARTUP_TIMEOUT = 5      # фоновая проверка при запуске приложения
-CHECK_TIMEOUT = 15        # явная проверка (--check-updates)
-DOWNLOAD_TIMEOUT = 120    # загрузка EXE (onedile ~15 МБ)
+# Timeouts (s): the short startup check must not delay the work.
+STARTUP_TIMEOUT = 5      # background check at application startup
+CHECK_TIMEOUT = 15        # explicit check (--check-updates)
+DOWNLOAD_TIMEOUT = 120    # EXE download (onefile, ~15 MB)
 
 MAX_JSON_BYTES = 4 * 1024 * 1024
 
-# Возраст файловой блокировки, после которого она считается «зависшей».
+# Age after which the file lock is considered stale.
 LOCK_STALE_AFTER = 10 * 60
 UPDATE_CHECK_INTERVAL = 24 * 60 * 60
 
 
 class UpdateError(Exception):
-    """Ошибка проверки/загрузки/установки обновления. Не должна прерывать работу."""
+    """Update check/download/install error. Must not interrupt the work."""
 
 
-# --------------------------------------------------------------------------- версии
+# --------------------------------------------------------------------------- versions
 
 
 def parse_version(text):
-    """'v1.2.3' / '1.2.3' -> (1, 2, 3). Нечисловые части считаются нулём.
+    """'v1.2.3' / '1.2.3' -> (1, 2, 3). Non-numeric parts count as zero.
 
-    Суффиксы после '-' или '+' (пререлизы, сборки) отбрасываются: сами
-    пререлизные релизы при выборе игнорируются, а стабильные теги суффиксов
-    не содержат.
+    Suffixes after '-' or '+' (prereleases, builds) are dropped: prereleases
+    are ignored when choosing a release, and stable tags have no suffixes.
     """
     s = str(text or '').strip()
     if s[:1].lower() == 'v':
@@ -96,12 +98,12 @@ def parse_version(text):
 
 
 def is_newer(remote, local):
-    """True, если версия remote строго новее local.
+    """True if the remote version is strictly newer than the local one.
 
-    Основной путь — ``packaging.version.Version`` (PEP 440: ``1.10.0`` >
-    ``1.9.0``, корректная обработка пререлизов и суффиксов). Если ``packaging``
-    недоступен или строка не является валидной версией, используется
-    запасное сравнение числовых кортежей из :func:`parse_version`.
+    ``packaging.version.Version`` is used first (PEP 440: ``1.10.0`` > ``1.9.0``,
+    correct handling of prereleases and suffixes). If ``packaging`` is unavailable
+    or a string is not a valid version, numeric tuples from :func:`parse_version`
+    are compared instead.
     """
     if _PkgVersion is not None:
         try:
@@ -121,18 +123,18 @@ def is_newer(remote, local):
     return a > b
 
 
-# --------------------------------------------------------------------------- сеть
+# --------------------------------------------------------------------------- network
 
 
 def _check_https(url):
     if not str(url).lower().startswith('https://'):
-        raise UpdateError('поддерживается только HTTPS: %s' % url)
+        raise UpdateError(tr('only HTTPS is supported: %s') % url)
 
 
 def _request_headers(extra=None):
     from .. import __version__
     headers = {
-        'User-Agent': f'mp3standardizer/{__version__}',
+        'User-Agent': f'{product.current().data_dir_name}/{__version__}',
         'Accept': 'application/vnd.github+json',
     }
     if extra:
@@ -141,14 +143,14 @@ def _request_headers(extra=None):
 
 
 def http_get_json(url, timeout=CHECK_TIMEOUT):
-    """GET по HTTPS, ответ — JSON. Ошибки сети/сервера -> UpdateError."""
+    """GET over HTTPS, JSON response. Network/server errors become UpdateError."""
     _check_https(url)
     try:
         req = urllib.request.Request(url, headers=_request_headers())
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read(MAX_JSON_BYTES + 1)
         if len(raw) > MAX_JSON_BYTES:
-            raise UpdateError('слишком большой ответ GitHub API')
+            raise UpdateError(tr('the GitHub API response is too large'))
         return json.loads(raw.decode('utf-8'))
     except UpdateError:
         raise
@@ -157,14 +159,14 @@ def http_get_json(url, timeout=CHECK_TIMEOUT):
 
 
 def http_get_text(url, timeout=CHECK_TIMEOUT):
-    """GET по HTTPS, ответ — текст (используется для SHA256SUMS.txt)."""
+    """GET over HTTPS, text response (used for SHA256SUMS.txt)."""
     _check_https(url)
     try:
         req = urllib.request.Request(url, headers=_request_headers())
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read(MAX_JSON_BYTES + 1)
         if len(raw) > MAX_JSON_BYTES:
-            raise UpdateError('слишком большой файл')
+            raise UpdateError(tr('the file is too large'))
         return raw.decode('utf-8', errors='replace')
     except UpdateError:
         raise
@@ -178,15 +180,18 @@ def _short_error(ex):
         msg = f'HTTP {ex.code} {ex.reason}'
     elif isinstance(ex, urllib.error.URLError):
         reason = getattr(ex, 'reason', ex)
-        msg = f'сеть недоступна: {reason}'
+        msg = tr('network unavailable: {reason}', reason=reason)
     return msg.strip()[:200]
 
 
-# --------------------------------------------------------------------------- релизы
+# --------------------------------------------------------------------------- releases
 
 
 def _normalize_release(entry):
-    """Запись GitHub API -> {'version', 'tag', 'html_url', 'assets': {имя: {'url', 'size'}}}."""
+    """GitHub API entry -> {'version', 'tag', 'html_url', 'assets': {name: {'url', 'size'}}}.
+
+    Returns None for a release that belongs to the other program.
+    """
     if not isinstance(entry, dict):
         return None
     tag = str(entry.get('tag_name') or '').strip()
@@ -200,8 +205,11 @@ def _normalize_release(entry):
         url = str(a.get('browser_download_url') or '').strip()
         if name and url:
             assets[name] = {'url': url, 'size': int(a.get('size') or 0)}
+    version = product.current().version_from_tag(tag)
+    if not version:
+        return None
     return {
-        'version': re.sub(r'^[vV]', '', tag),
+        'version': version,
         'tag': tag,
         'html_url': str(entry.get('html_url') or RELEASES_PAGE_URL),
         'assets': assets,
@@ -209,15 +217,15 @@ def _normalize_release(entry):
 
 
 def fetch_latest_release(timeout=CHECK_TIMEOUT, fetcher=None):
-    """Последний стабильный (не draft, не prerelease) релиз или None.
+    """Latest stable (not draft, not prerelease) release or None.
 
-    ``fetcher`` — функция ``fetcher(url, timeout) -> список/объект``, по
-    умолчанию настоящий GitHub API (подменяется в тестах).
+    ``fetcher`` is a ``fetcher(url, timeout) -> list/object`` function; the real
+    GitHub API is the default (tests replace it).
     """
     fetcher = fetcher or http_get_json
     data = fetcher(API_RELEASES_URL + '?per_page=30', timeout)
     if isinstance(data, dict):
-        # GitHub может вернуть объект с ошибкой — без списка релизов.
+        # GitHub may return an error object without a release list.
         return None
     best = None
     for entry in data or []:
@@ -232,10 +240,10 @@ def fetch_latest_release(timeout=CHECK_TIMEOUT, fetcher=None):
 
 
 def check_update(current=None, timeout=CHECK_TIMEOUT, fetcher=None):
-    """Проверить обновление. Никогда не бросает исключений — возвращает отчёт:
+    """Check for an update. Never raises; returns a report:
 
     {'available': bool, 'current': str, 'latest': str, 'tag': str,
-     'html_url': str, 'assets': {имя: {'url', 'size'}}, 'error': str}
+     'html_url': str, 'assets': {name: {'url', 'size'}}, 'error': str}
     """
     from .. import __version__
     current = current or __version__
@@ -246,11 +254,11 @@ def check_update(current=None, timeout=CHECK_TIMEOUT, fetcher=None):
     except UpdateError as ex:
         info['error'] = str(ex)
         return info
-    except Exception as ex:  # не должно случаться, но запуск не прерываем
+    except Exception as ex:  # should not happen, but startup must not be interrupted
         info['error'] = _short_error(ex)
         return info
     if rel is None:
-        info['error'] = 'стабильные релизы не найдены'
+        info['error'] = tr('no stable releases found')
         return info
     info['latest'] = rel['version']
     info['tag'] = rel['tag']
@@ -260,11 +268,11 @@ def check_update(current=None, timeout=CHECK_TIMEOUT, fetcher=None):
     return info
 
 
-# --------------------------------------------------------------------------- суммы и загрузка
+# --------------------------------------------------------------------------- checksums and download
 
 
 def parse_checksums(text):
-    """Разобрать SHA256SUMS.txt: строки 'hash  имя_файла' -> {имя: hash}."""
+    """Parse SHA256SUMS.txt: 'hash  file_name' lines -> {name: hash}."""
     out = {}
     for line in str(text or '').splitlines():
         line = line.strip()
@@ -293,29 +301,27 @@ def sha256_file(path, chunk_size=1024 * 1024):
 
 
 def target_asset_name(executable=None):
-    """Имя ассета релиза, соответствующего текущему исполняемому файлу.
+    """Name of the release asset that matches the current executable.
 
-    GUI-EXE обновляет mp3std_gui.exe, CLI-EXE — mp3std_cli.exe,
-    updater — mp3std_updater.exe. Запуск из исходников Python ('' возвращает
-    пустое имя: заменять нечего).
+    The GUI EXE updates the GUI asset, the CLI EXE the CLI asset, the updater
+    the updater asset. Running from Python source returns an empty name:
+    there is nothing to replace.
     """
     exe = str(executable or sys.executable).replace('\\', '/')
     base = exe.rsplit('/', 1)[-1].lower()
-    if base.startswith('mp3std_gui'):
-        return GUI_ASSET
-    if base.startswith('mp3std_cli'):
-        return CLI_ASSET
-    if base.startswith('mp3std_updater'):
-        return UPDATER_ASSET
+    program = product.current()
+    for asset in (program.gui_asset, program.cli_asset, program.updater_asset):
+        if base.startswith(asset[:-len('.exe')]):
+            return asset
     return ''
 
 
 def download_file(url, dest, timeout=DOWNLOAD_TIMEOUT, progress_cb=None):
-    """Скачать файл по HTTPS в ``dest`` потоками.
+    """Download a file over HTTPS to ``dest`` in chunks.
 
-    ``progress_cb(received, total)`` вызывается после каждого чанка (total
-    может быть 0, если сервер не отдал размер). При любой ошибке временный
-    файл удаляется; прерванная загрузка выявляется по несходу размера.
+    ``progress_cb(received, total)`` is called after every chunk (total may be 0
+    if the server did not send the size). The temporary file is deleted on any
+    error; an interrupted download is detected by a size mismatch.
     """
     _check_https(url)
     dest = os.path.abspath(dest)
@@ -350,25 +356,25 @@ def download_file(url, dest, timeout=DOWNLOAD_TIMEOUT, progress_cb=None):
             os.remove(dest)
         except OSError:
             pass
-        raise UpdateError('загрузка прервана: получено %d из %d байт' % (received, total))
+        raise UpdateError(tr('download interrupted: got %d of %d bytes') % (received, total))
     if received == 0:
         try:
             os.remove(dest)
         except OSError:
             pass
-        raise UpdateError('загружен пустой файл')
+        raise UpdateError(tr('an empty file was downloaded'))
     return dest
 
 
 def _release_asset(info, name):
     asset = (info.get('assets') or {}).get(name)
     if not asset or not asset.get('url'):
-        raise UpdateError(f'в релизе нет файла {name}')
+        raise UpdateError(tr('the release has no file {name}', name=name))
     return asset
 
 
 def fetch_checksums(info, timeout=CHECK_TIMEOUT):
-    """Скачать и разобрать SHA256SUMS.txt релиза -> {имя: sha256}."""
+    """Download and parse the release SHA256SUMS.txt -> {name: sha256}."""
     asset = _release_asset(info, CHECKSUMS_ASSET)
     text = http_get_text(asset['url'], timeout=timeout)
     return parse_checksums(text)
@@ -376,22 +382,23 @@ def fetch_checksums(info, timeout=CHECK_TIMEOUT):
 
 def prepare_update(info, asset_name=None, work_dir=None, timeout=DOWNLOAD_TIMEOUT,
                    progress_cb=None):
-    """Скачать EXE обновления во временный файл и проверить SHA-256.
+    """Download the update EXE to a temporary file and check its SHA-256.
 
-    Возвращает {'path', 'sha256', 'version', 'asset'}. Бросает UpdateError,
-    если ассета нет, контрольной суммы нет или она не совпала — в этом случае
-    ничего не устанавливается, временные файлы удаляются.
+    Returns {'path', 'sha256', 'version', 'asset'}. Raises UpdateError if the
+    asset is missing or the checksum is missing or different; in that case
+    nothing is installed and the temporary files are deleted.
     """
     if not info or not info.get('available'):
-        raise UpdateError('обновление недоступно')
+        raise UpdateError(tr('no update is available'))
     asset_name = asset_name or target_asset_name()
     if not asset_name:
-        raise UpdateError('не удалось определить тип EXE для обновления')
+        raise UpdateError(tr('could not determine the EXE type for the update'))
     asset = _release_asset(info, asset_name)
     sums = fetch_checksums(info, timeout=timeout)
     expected = sums.get(asset_name)
     if not expected:
-        raise UpdateError(f'в SHA256SUMS.txt нет суммы для {asset_name} — установка запрещена')
+        raise UpdateError(tr('SHA256SUMS.txt has no checksum for {asset_name}: installation refused',
+                             asset_name=asset_name))
 
     work_dir = work_dir or tempfile.mkdtemp(prefix='mp3std_update_')
     os.makedirs(work_dir, exist_ok=True)
@@ -400,7 +407,8 @@ def prepare_update(info, asset_name=None, work_dir=None, timeout=DOWNLOAD_TIMEOU
         download_file(asset['url'], dest, timeout=timeout, progress_cb=progress_cb)
         actual = sha256_file(dest)
         if actual.lower() != expected.lower():
-            raise UpdateError(f'SHA-256 не совпал для {asset_name}: обновление не установлено')
+            raise UpdateError(tr('SHA-256 mismatch for {asset_name}: the update was not installed',
+                                 asset_name=asset_name))
     except Exception:
         try:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -412,28 +420,31 @@ def prepare_update(info, asset_name=None, work_dir=None, timeout=DOWNLOAD_TIMEOU
 
 
 def ensure_updater_exe(info, exe_dir=None, work_dir=None, timeout=DOWNLOAD_TIMEOUT):
-    """Путь к локальному mp3std_updater.exe; при отсутствии — скачать и проверить.
+    """Path to the local updater EXE; downloads and verifies it if it is missing.
 
-    Рядом с EXE приложения updater живёт постоянно (ставится из релиза один раз
-    и дальше не меняется).
+    The updater stays next to the application EXE (installed from a release
+    once and not changed afterwards).
     """
+    updater_asset = product.current().updater_asset
     exe_dir = os.path.abspath(exe_dir or os.path.dirname(sys.executable))
-    local = os.path.join(exe_dir, UPDATER_ASSET)
+    local = os.path.join(exe_dir, updater_asset)
     if os.path.isfile(local) and os.path.getsize(local) > 0:
         return local
     if not info or not info.get('assets'):
-        raise UpdateError('нет данных релиза для загрузки updater')
-    asset = _release_asset(info, UPDATER_ASSET)
+        raise UpdateError(tr('no release data for downloading the updater'))
+    asset = _release_asset(info, updater_asset)
     sums = fetch_checksums(info, timeout=timeout)
-    expected = sums.get(UPDATER_ASSET)
+    expected = sums.get(updater_asset)
     if not expected:
-        raise UpdateError('в SHA256SUMS.txt нет суммы для mp3std_updater.exe')
+        raise UpdateError(tr('SHA256SUMS.txt has no checksum for {asset_name}: installation refused',
+                             asset_name=updater_asset))
     work_dir = work_dir or tempfile.mkdtemp(prefix='mp3std_updater_')
-    dest = os.path.join(work_dir, UPDATER_ASSET)
+    dest = os.path.join(work_dir, updater_asset)
     try:
         download_file(asset['url'], dest, timeout=timeout)
         if sha256_file(dest).lower() != expected.lower():
-            raise UpdateError('SHA-256 не совпал для mp3std_updater.exe')
+            raise UpdateError(tr('SHA-256 mismatch for {asset_name}: the update was not installed',
+                                 asset_name=updater_asset))
         os.makedirs(exe_dir, exist_ok=True)
         shutil.copy2(dest, local)
     finally:
@@ -442,18 +453,18 @@ def ensure_updater_exe(info, exe_dir=None, work_dir=None, timeout=DOWNLOAD_TIMEO
         except Exception:
             pass
     if not os.path.isfile(local):
-        raise UpdateError('не удалось установить mp3std_updater.exe')
+        raise UpdateError(tr('could not install {asset_name}', asset_name=updater_asset))
     return local
 
 
-# --------------------------------------------------------------------------- блокировка
+# --------------------------------------------------------------------------- locking
 
 
 class UpdateLock:
-    """Файловая блокировка: два обновления одновременно не запускаются.
+    """File lock: two updates never run at the same time.
 
-    Lock-файл содержит pid и время создания; «зависшая» блокировка старше
-    ``stale_after`` секунд снимается автоматически.
+    The lock file holds the pid and the creation time; a stale lock older than
+    ``stale_after`` seconds is removed automatically.
     """
 
     def __init__(self, path=None, stale_after=LOCK_STALE_AFTER):
@@ -475,7 +486,7 @@ class UpdateLock:
                     continue
                 return False
             except OSError as ex:
-                raise UpdateError(f'не удалось создать блокировку обновления: {ex}')
+                raise UpdateError(tr('could not create the update lock: {ex}', ex=ex))
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
                 f.write(f'{os.getpid()} {int(time.time())}\n')
             self.acquired = True
@@ -513,11 +524,11 @@ class UpdateLock:
         return False
 
 
-# --------------------------------------------------------------------------- процессы
+# --------------------------------------------------------------------------- processes
 
 
 def process_alive(pid):
-    """True, если процесс с таким pid существует (Windows: OpenProcess)."""
+    """True if a process with this pid exists (Windows: OpenProcess)."""
     try:
         pid = int(pid)
     except (TypeError, ValueError):
@@ -536,7 +547,7 @@ def process_alive(pid):
         kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
-            # Ошибка доступа (5) — процесс жив, но чужой; остальное — процесс умер.
+            # Access denied (5): the process is alive but not ours; anything else: it is gone.
             if ctypes.GetLastError() == 5:
                 return True
             return False
@@ -559,7 +570,7 @@ def process_alive(pid):
 
 
 def wait_for_process_exit(pid, timeout=120, poll=0.5):
-    """Дождаться завершения процесса pid. True — завершился, False — таймаут."""
+    """Wait for process pid to exit. True - it exited, False - timeout."""
     if not pid or pid <= 0:
         return True
     deadline = time.time() + max(int(timeout), 0)
@@ -572,7 +583,7 @@ def wait_for_process_exit(pid, timeout=120, poll=0.5):
 
 
 def launch_detached(args, cwd=None):
-    """Запустить процесс, независимый от текущего (для updater/новой версии)."""
+    """Start a process independent of the current one (for the updater/new version)."""
     kwargs = {
         'cwd': cwd,
         'stdin': subprocess.DEVNULL,
@@ -589,16 +600,16 @@ def launch_detached(args, cwd=None):
     return subprocess.Popen(list(args), **kwargs)
 
 
-# --------------------------------------------------------------------------- установка
+# --------------------------------------------------------------------------- installation
 
 
 def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
                    relaunch=True, relaunch_args=None):
-    """Заменить target_exe на new_exe с бэкапом старой версии и откатом при сбое.
+    """Replace target_exe with new_exe, backing up the old version and rolling back on failure.
 
-    Вызывается updater-EXE, когда основной процесс уже завершился.
-    Возвращает отчёт:
-      {'ok': bool, 'installed': путь, 'backup': путь, 'rolled_back': bool,
+    Called by the updater EXE after the main process has exited.
+    Returns a report:
+      {'ok': bool, 'installed': path, 'backup': path, 'rolled_back': bool,
        'relaunched': bool, 'error': str}
     """
     report = {'ok': False, 'installed': '', 'backup': '', 'rolled_back': False,
@@ -607,18 +618,18 @@ def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
     new_exe = os.path.abspath(new_exe)
     report['installed'] = target_exe
     if not os.path.isfile(new_exe):
-        report['error'] = f'новый файл не найден: {new_exe}'
+        report['error'] = tr('new file not found: {new_exe}', new_exe=new_exe)
         return report
     if not os.path.isfile(target_exe):
-        report['error'] = f'заменяемый EXE не найден: {target_exe}'
+        report['error'] = tr('EXE to replace not found: {target_exe}', target_exe=target_exe)
         return report
     try:
         actual = sha256_file(new_exe)
     except Exception as ex:
-        report['error'] = f'не удалось прочитать новый файл: {ex}'
+        report['error'] = tr('could not read the new file: {ex}', ex=ex)
         return report
     if expected_sha256 and actual.lower() != str(expected_sha256).lower():
-        report['error'] = 'SHA-256 нового файла не совпал — установка отменена'
+        report['error'] = tr('SHA-256 mismatch for the new file: installation cancelled')
         return report
 
     backup_dir = os.path.abspath(backup_dir or os.path.join(os.path.dirname(target_exe),
@@ -626,7 +637,7 @@ def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
     try:
         os.makedirs(backup_dir, exist_ok=True)
     except Exception as ex:
-        report['error'] = f'не удалось создать папку бэкапа: {ex}'
+        report['error'] = tr('could not create the backup folder: {ex}', ex=ex)
         return report
     base = os.path.basename(target_exe)
     stamp = time.strftime('%Y%m%d_%H%M%S')
@@ -638,14 +649,14 @@ def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
     try:
         shutil.copy2(target_exe, backup)
     except Exception as ex:
-        report['error'] = f'не удалось создать бэкап старой версии: {ex}'
+        report['error'] = tr('could not back up the old version: {ex}', ex=ex)
         return report
     report['backup'] = backup
 
     staged = ''
     try:
-        # Сначала копируем файл на том же диске, что и target: os.replace()
-        # между разными томами Windows не поддерживается.
+        # First copy the file to the same drive as the target: os.replace()
+        # does not work across Windows volumes.
         fd, staged = tempfile.mkstemp(
             prefix='.' + base + '.', suffix='.update',
             dir=os.path.dirname(target_exe) or os.curdir)
@@ -653,7 +664,7 @@ def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
         shutil.copy2(new_exe, staged)
         staged_sha = sha256_file(staged)
         if expected_sha256 and staged_sha.lower() != str(expected_sha256).lower():
-            raise UpdateError('SHA-256 временной копии не совпал — установка отменена')
+            raise UpdateError(tr('SHA-256 mismatch for the temporary copy: installation cancelled'))
         os.replace(staged, target_exe)
         staged = ''
         try:
@@ -661,7 +672,7 @@ def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
         except OSError:
             pass
     except Exception as ex:
-        report['error'] = f'не удалось заменить EXE: {ex}'
+        report['error'] = tr('could not replace the EXE: {ex}', ex=ex)
         return report
     finally:
         if staged and os.path.exists(staged):
@@ -675,7 +686,7 @@ def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
     except Exception:
         installed_sha = ''
     if expected_sha256 and installed_sha.lower() != str(expected_sha256).lower():
-        # Откат: восстановить бэкап поверх испорченного файла.
+        # Rollback: restore the backup over the damaged file.
         rollback_ok = False
         try:
             shutil.copy2(backup, target_exe)
@@ -683,7 +694,7 @@ def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
         except Exception:
             pass
         report['rolled_back'] = rollback_ok
-        report['error'] = 'после установки SHA-256 не совпал — выполнен откат на старую версию'
+        report['error'] = tr('SHA-256 mismatch after installation: rolled back to the old version')
         return report
 
     report['ok'] = True
@@ -693,21 +704,21 @@ def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
                             cwd=os.path.dirname(target_exe) or None)
             report['relaunched'] = True
         except Exception as ex:
-            # Обновление уже установлено — откатывать не нужно, просто сообщаем.
-            report['error'] = f'установлено, но не удалось запустить новую версию: {ex}'
+            # The update is already installed: no rollback needed, just report it.
+            report['error'] = tr('installed, but the new version could not be started: {ex}', ex=ex)
     return report
 
 
 def launch_updater(updater_exe, target_exe, new_exe, sha256, backup_dir=None,
                    wait_pid=None, timeout=120):
-    """Запустить updater-EXE в отдельном процессе (он дождётся выхода приложения).
+    """Start the updater EXE in a separate process (it waits for the application to exit).
 
-    ``wait_pid`` — pid основного приложения; updater ждёт его завершения,
-    заменяет EXE и запускает новую версию. Сам вызов ничего не блокирует.
+    ``wait_pid`` is the pid of the main application; the updater waits for it to
+    exit, replaces the EXE and starts the new version. The call itself does not block.
     """
     updater_exe = os.path.abspath(updater_exe)
     if not os.path.isfile(updater_exe):
-        raise UpdateError(f'updater не найден: {updater_exe}')
+        raise UpdateError(tr('updater not found: {updater_exe}', updater_exe=updater_exe))
     args = [
         updater_exe,
         '--target', os.path.abspath(target_exe),
@@ -722,11 +733,11 @@ def launch_updater(updater_exe, target_exe, new_exe, sha256, backup_dir=None,
     try:
         launch_detached(args, cwd=os.path.dirname(os.path.abspath(target_exe)) or None)
     except Exception as ex:
-        raise UpdateError(f'не удалось запустить updater: {ex}')
+        raise UpdateError(tr('could not start the updater: {ex}', ex=ex))
 
 
 def _updater_log(message):
-    """Журнал updater-EXE: рядом с данными приложения (update_log.txt)."""
+    """Updater EXE log, kept with the application data (update_log.txt)."""
     try:
         path = os.path.join(paths.app_data_dir(), 'update_log.txt')
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -741,13 +752,13 @@ def _updater_log(message):
 
 
 def _safe_std_stream(stream):
-    """Подготовить stdout/stderr для windowed-сборки PyInstaller.
+    """Prepare stdout/stderr for a windowed PyInstaller build.
 
-    Поток может быть None (нет консоли) или текстовым потоком с кодировкой
-    вроде cp1252, которая не умеет печатать русский текст (``--help``,
-    сообщения об ошибках argparse падали с UnicodeEncodeError и вешали
-    процесс из-за модального окна с трейсбеком). Возвращает поток, который
-    безопасно пишет в UTF-8 с заменой непечатаемых символов.
+    The stream may be None (no console) or a text stream with an encoding such
+    as cp1252 that cannot print localized text (``--help`` and argparse errors
+    used to fail with UnicodeEncodeError and hang the process on a modal
+    traceback window). Returns a stream that safely writes UTF-8 and replaces
+    unprintable characters.
     """
     if stream is None:
         try:
@@ -770,56 +781,63 @@ def _safe_std_stream(stream):
 
 
 def run_updater_cli(argv=None):
-    """Точка входа mp3std_updater.exe. Дождаться приложения, заменить EXE,
-    запустить новую версию. Коды: 0 — успех, 1 — ошибка/отказ."""
-    # В windowed-сборке PyInstaller stdout/stderr могут быть None или с
-    # не-UTF-8 кодировкой — argparse и print не должны из-за этого падать.
+    """Updater EXE entry point. Wait for the application, replace the EXE,
+    start the new version. Codes: 0 - success, 1 - error/refusal.
+    """
+    # In a windowed PyInstaller build stdout/stderr may be None or use
+    # a non-UTF-8 encoding; argparse and print must not crash because of that.
     sys.stdout = _safe_std_stream(sys.stdout)
     sys.stderr = _safe_std_stream(sys.stderr)
     from .. import __version__
     ap = argparse.ArgumentParser(
-        prog='mp3std_updater',
-        description='MP3 Standardizer updater: заменяет EXE приложения после его закрытия.')
-    ap.add_argument('--version', action='version', version=f'mp3std_updater {__version__}')
-    ap.add_argument('--target', required=True, help='заменяемый EXE приложения')
-    ap.add_argument('--new', required=True, help='новый EXE (уже скачан и проверен)')
-    ap.add_argument('--backup-dir', default='', help='папка для бэкапа старой версии')
-    ap.add_argument('--pid', type=int, default=0, help='pid основного приложения (ждать его выхода)')
-    ap.add_argument('--sha256', default='', help='ожидаемый SHA-256 нового EXE')
-    ap.add_argument('--timeout', type=int, default=120, help='сколько ждать выхода приложения (сек)')
-    ap.add_argument('--no-relaunch', action='store_true', help='не запускать новую версию после установки')
+        prog=product.current().updater_asset[:-len('.exe')],
+        description=tr('Updater: replaces the application EXE after the '
+                       'application closes.'))
+    ap.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
+    ap.add_argument('--target', required=True, help=tr('application EXE to replace'))
+    ap.add_argument('--new', required=True, help=tr('new EXE (already downloaded and verified)'))
+    ap.add_argument('--backup-dir', default='', help=tr('folder for the backup of the old version'))
+    ap.add_argument('--pid', type=int, default=0, help=tr('pid of the main application (wait for '
+                                                          'it to exit)'))
+    ap.add_argument('--sha256', default='', help=tr('expected SHA-256 of the new EXE'))
+    ap.add_argument('--timeout', type=int, default=120, help=tr('how long to wait for the '
+                                                                'application to exit (seconds)'))
+    ap.add_argument('--no-relaunch', action='store_true', help=tr('do not start the new version '
+                                                                  'after installation'))
     args = ap.parse_args(argv)
 
     lock = UpdateLock()
     try:
         if not lock.acquire():
-            _updater_log('отказ: другое обновление уже выполняется')
+            _updater_log(tr('refused: another update is already running'))
             return 1
     except UpdateError as ex:
-        _updater_log(f'отказ: {ex}')
+        _updater_log(tr('refused: {ex}', ex=ex))
         return 1
     try:
         if args.pid and not wait_for_process_exit(args.pid, timeout=args.timeout):
-            _updater_log(f'отказ: приложение (pid {args.pid}) не завершилось за {args.timeout} сек')
+            _updater_log(tr('refused: the application (pid {pid}) did not exit within {timeout} s',
+                            pid=args.pid, timeout=args.timeout))
             return 1
         report = install_update(args.target, args.new, backup_dir=args.backup_dir or None,
                                 expected_sha256=args.sha256 or None,
                                 relaunch=not args.no_relaunch)
         if report.get('ok'):
-            msg = f"обновлён {report['installed']}; бэкап: {report.get('backup') or '-'}"
+            msg = tr('updated {installed}; backup: {backup}',
+                     installed=report['installed'], backup=report.get('backup') or '-')
             if report.get('error'):
-                msg += f"; замечание: {report['error']}"
+                msg += tr('; note: {error}', error=report['error'])
             _updater_log(msg)
             return 0
-        _updater_log(f"ошибка установки: {report.get('error') or 'неизвестная'}"
-                     f" (бэкап: {report.get('backup') or '-'}"
-                     f", откат: {'да' if report.get('rolled_back') else 'нет'})")
+        _updater_log(tr('installation error: {error} (backup: {backup}, rollback: {rolled_back})',
+                        error=report.get('error') or tr('unknown error'), backup=report.get('backup') or '-',
+                        rolled_back=tr('yes') if report.get('rolled_back') else tr('no')))
         return 1
     finally:
         lock.release()
 
 
-# --------------------------------------------------------------------------- настройки
+# --------------------------------------------------------------------------- settings
 
 
 def _update_state_path():
@@ -827,7 +845,7 @@ def _update_state_path():
 
 
 def record_check(now=None, state_path=None):
-    """Сохранить время последней автоматической проверки без влияния на запуск."""
+    """Save the time of the last automatic check without affecting startup."""
     temp_path = ''
     try:
         path = state_path or _update_state_path()
@@ -860,7 +878,7 @@ def record_check(now=None, state_path=None):
 
 
 def should_check(settings=None, disabled=False, now=None, state_path=None):
-    """Разрешена ли автоматическая проверка, но не чаще одного раза в сутки."""
+    """Whether an automatic check is allowed, at most once a day."""
     if disabled:
         return False
     if settings is None:
@@ -884,11 +902,11 @@ def should_check(settings=None, disabled=False, now=None, state_path=None):
 
 
 def auto_check_enabled(disabled=False):
-    """Авто-проверка при запуске: включена по умолчанию для собранных EXE.
+    """Automatic check at startup: on by default in the built EXE files.
 
-    Запуск из исходников (python -m ...) сеть не трогает — это ускоряет
-    тесты; форсировать можно переменной MP3STANDARDIZER_UPDATE_CHECK=1,
-    отключить — =0 (или --no-update-check).
+    Running from source (python -m ...) does not touch the network, which keeps
+    tests fast; force it with MP3STANDARDIZER_UPDATE_CHECK=1 and turn it off
+    with =0 (or --no-update-check).
     """
     if disabled:
         return False

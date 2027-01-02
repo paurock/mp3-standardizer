@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Оформление окон под тему Windows (светлая/тёмная + акцентный цвет).
+"""Window styling that follows the Windows theme (light/dark + accent color).
 
-Только стандартная библиотека: настройки читаются из реестра Windows
-(winreg), тёмный заголовок окна задаётся через DWM (ctypes), а элементы
-Tkinter/ttk перекрашиваются через тему ``clam``.
+Standard library only: settings are read from the Windows registry (winreg),
+the dark title bar is set through DWM (ctypes), and Tkinter/ttk widgets are
+recolored through the ``clam`` theme.
 
-Если реестр недоступен (не Windows или ошибка чтения), используется
-светлая тема со стандартным синим акцентом.
+If the registry is unavailable (not Windows, or a read error), the light
+theme with the standard blue accent is used.
 
-Платформенные хуки для других ОС: system_settings() (определение темы и акцента)
-и set_titlebar_dark() (тёмный заголовок). Для Linux/macOS достаточно добавить
-свои ветки в эти две функции — остальной UI-код менять не нужно.
+Platform hooks for other OSes: system_settings() (theme and accent detection)
+and set_titlebar_dark() (dark title bar). For Linux/macOS it is enough to add
+branches to these two functions; the rest of the UI code does not change.
 """
 import os
 
@@ -18,11 +18,11 @@ _ACCENT_PALETTE_PATH = r'Software\Microsoft\Windows\CurrentVersion\Explorer\Acce
 _PERSONALIZE_PATH = r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 _DWM_PATH = r'Software\Microsoft\Windows\DWM'
 
-# Палитра от DLL/ttk, установленная последним вызовом apply_theme().
+# DLL/ttk palette set by the last apply_theme() call.
 _current_palette = None
 
 
-# --------------------------------------------------------------------------- работа с цветом
+# --------------------------------------------------------------------------- color helpers
 
 
 def _rgb(hex_or_tuple):
@@ -38,7 +38,7 @@ def _hex(rgb):
 
 
 def _mix(c1, c2, amount):
-    """Смешать цвета: amount=0 → c1, amount=1 → c2."""
+    """Blend colors: amount=0 → c1, amount=1 → c2."""
     a = _rgb(c1)
     b = _rgb(c2)
     return _hex(tuple(a[i] * (1.0 - amount) + b[i] * amount for i in range(3)))
@@ -57,7 +57,7 @@ def _contrast_text(bg_color):
     return '#111111' if _luminance(bg_color) > 0.55 else '#ffffff'
 
 
-# --------------------------------------------------------------------------- чтение темы Windows
+# --------------------------------------------------------------------------- reading the Windows theme
 
 
 def _read_dword(path, name):
@@ -75,7 +75,7 @@ def _read_bytes(path, name):
 
 
 def system_settings():
-    """Вернуть (dark: bool, accent_rgb: tuple, accent_palette: list[tuple])."""
+    """Return (dark: bool, accent_rgb: tuple, accent_palette: list[tuple])."""
     dark = False
     accent = None
     accent_palette = []
@@ -89,12 +89,12 @@ def system_settings():
             except Exception:
                 dark = False
         try:
-            # DWM AccentColor хранится как 0xAABBGGRR
+            # DWM AccentColor is stored as 0xAABBGGRR
             v = _read_dword(_DWM_PATH, 'AccentColor')
             accent = (v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF)
         except Exception:
             try:
-                # ColorizationColor хранится как 0xAARRGGBB
+                # ColorizationColor is stored as 0xAARRGGBB
                 v = _read_dword(_DWM_PATH, 'ColorizationColor')
                 accent = ((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
             except Exception:
@@ -112,11 +112,11 @@ def system_settings():
     return dark, accent, accent_palette
 
 
-# --------------------------------------------------------------------------- палитра
+# --------------------------------------------------------------------------- palette
 
 
 def build_palette(dark=False, accent=(0, 103, 192), accent_palette=None):
-    """Собрать палитру для ttk/Tk по тёмной/светлой теме и акценту."""
+    """Build a ttk/Tk palette from the dark/light theme and the accent color."""
     accent = tuple(accent[:3])
     accent_palette = list(accent_palette or [])
     accent_hex = _hex(accent)
@@ -141,7 +141,7 @@ def build_palette(dark=False, accent=(0, 103, 192), accent_palette=None):
         warn = '#f0c36d'
         accent_hover = _mix(accent_hex, white, 0.12)
         accent_pressed = _mix(accent_hex, black, 0.18)
-        # для текста/ссылок на тёмном фоне берём самый светлый оттенок акцента
+        # for text/links on a dark background use the lightest accent shade
         light_candidate = _hex(accent_palette[0]) if accent_palette else None
         if light_candidate and _luminance(light_candidate) >= 0.55:
             accent_text = light_candidate
@@ -200,24 +200,24 @@ def build_palette(dark=False, accent=(0, 103, 192), accent_palette=None):
 
 
 def get_palette():
-    """Палитра по текущим настройкам Windows."""
+    """Palette from the current Windows settings."""
     dark, accent, accent_palette = system_settings()
     return build_palette(dark, accent, accent_palette)
 
 
 def current_palette():
-    """Палитра, применённая последним apply_theme() (или системная)."""
+    """Palette applied by the last apply_theme() call (or the system one)."""
     global _current_palette
     if _current_palette is None:
         _current_palette = get_palette()
     return _current_palette
 
 
-# --------------------------------------------------------------------------- заголовок окна (DWM)
+# --------------------------------------------------------------------------- window title bar (DWM)
 
 
 def set_titlebar_dark(window, dark=True):
-    """Включить/выключить тёмный заголовок окна (Windows 10 2004+/11)."""
+    """Turn the dark window title bar on or off (Windows 10 2004+/11)."""
     if os.name != 'nt':
         return
     try:
@@ -235,7 +235,7 @@ def set_titlebar_dark(window, dark=True):
         if not hwnd:
             hwnd = window.winfo_id()
         value = ctypes.c_int(1 if dark else 0)
-        for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE: 20 (новые), 19 (старые сборки)
+        for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE: 20 (new builds), 19 (old builds)
             res = dwmapi.DwmSetWindowAttribute(
                 hwnd, attr, ctypes.byref(value), ctypes.sizeof(value))
             if res == 0:
@@ -245,7 +245,7 @@ def set_titlebar_dark(window, dark=True):
 
 
 def style_window(window):
-    """Оформить Toplevel/диалог под текущую палитру (фон + заголовок)."""
+    """Style a Toplevel/dialog with the current palette (background + title bar)."""
     pal = current_palette()
     try:
         window.configure(bg=pal['bg'])
@@ -259,7 +259,7 @@ def style_window(window):
 
 
 def style_text(widget, palette=None):
-    """Перекрасить классический tk.Text под палитру (фон, текст, выделение, фокус)."""
+    """Recolor a classic tk.Text with the palette (background, text, selection, focus)."""
     pal = palette or current_palette()
     try:
         widget.configure(
@@ -273,13 +273,13 @@ def style_text(widget, palette=None):
     return pal
 
 
-# --------------------------------------------------------------------------- ttk-стили
+# --------------------------------------------------------------------------- ttk styles
 
 
 def apply_theme(root, palette=None):
-    """Применить тему к Tk-окну. Возвращает палитру.
+    """Apply the theme to a Tk window. Returns the palette.
 
-    ``palette`` можно передать явно (например, для тестов/предпросмотра).
+    ``palette`` can be passed explicitly (for example, for tests/preview).
     """
     global _current_palette
     import tkinter as tk
@@ -297,7 +297,7 @@ def apply_theme(root, palette=None):
     except Exception:
         pass
 
-    # Значения по умолчанию для классических tk-виджетов (Text, Listbox и т.п.)
+    # Defaults for classic tk widgets (Text, Listbox, etc.)
     opts = {
         '*Text.background': pal['input_bg'],
         '*Text.foreground': pal['input_fg'],
@@ -362,13 +362,13 @@ def apply_theme(root, palette=None):
     style.configure('Warn.TLabel', background=pal['bg'], foreground=pal['warn'],
                     font=bold_font)
 
-    # Шаги пайплайна в шапке окна.
+    # Pipeline steps in the window header.
     style.configure('Step.TLabel', background=pal['bg'], foreground=pal['muted'], font=base_font)
     style.configure('StepDone.TLabel', background=pal['bg'], foreground=pal['success'], font=base_font)
     style.configure('StepCurrent.TLabel', background=pal['bg'], foreground=pal['accent_text'],
                     font=bold_font)
 
-    # Крупный заголовок итогового экрана и его цветовые варианты.
+    # Large title of the final screen and its color variants.
     style.configure('FinalTitle.TLabel', background=pal['bg'], foreground=pal['text'],
                     font=(font_name, 20, 'bold'))
     style.configure('FinalSuccess.FinalTitle.TLabel', background=pal['bg'], foreground=pal['success'])
@@ -381,7 +381,7 @@ def apply_theme(root, palette=None):
     style.configure('TLabelframe.Label', background=pal['bg'], foreground=pal['text'],
                     font=bold_font)
 
-    # Обычные кнопки: поверхность с тонкой рамкой.
+    # Regular buttons: a surface with a thin border.
     style.configure(
         'TButton', background=pal['button_bg'], foreground=pal['text'],
         bordercolor=pal['border'], lightcolor=pal['button_bg'], darkcolor=pal['button_bg'],
@@ -397,7 +397,7 @@ def apply_theme(root, palette=None):
         darkcolor=[('pressed', pal['button_pressed']), ('active', pal['button_hover']),
                    ('disabled', pal['surface_alt'])])
 
-    # Главные кнопки действий: акцентный цвет системы.
+    # Primary action buttons: the system accent color.
     style.configure(
         'Accent.TButton', background=pal['accent'], foreground=pal['accent_fg'],
         bordercolor=pal['accent'], lightcolor=pal['accent'], darkcolor=pal['accent'],

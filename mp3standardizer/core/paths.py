@@ -1,31 +1,30 @@
 # -*- coding: utf-8 -*-
-"""Кроссплатформенные пути и системные проверки.
+"""Cross-platform paths and system checks.
 
-Здесь собрано всё, что зависит от ОС:
-  * где лежат база Mixxx, журнал переименований, настройки и резервные копии;
-  * запущен ли Mixxx;
-  * время добавления файла (для нумерации треков).
+Everything that depends on the OS lives here:
+  * where the Mixxx database, the rename log, settings and reports are;
+  * whether Mixxx is running;
+  * the time a file was added (for numbering tracks).
 
-Windows-специфика интерфейса (реестр темы, DWM, нативный диалог выбора)
-живёт в mp3standardizer.ui и к ядру не относится.
+Windows-specific interface code (theme registry, DWM, native file dialog)
+lives in mp3standardizer.ui and is not part of the core.
 
-Переменные окружения для переопределения путей:
-  * MP3STANDARDIZER_DATA_DIR — папка данных приложения (настройки, журнал, бэкапы файлов);
-  * MIXXX_DB_PATH            — путь к базе Mixxx (mixxxdb.sqlite);
-  * MP3STANDARDIZER_LOG      — путь к журналу переименований (rename_log.jsonl);
-  * MIXXX_BACKUP_DIR         — папка для бэкапов базы Mixxx;
-  * MIXXX_OLD_DUPES_DIR      — папка для старых дубликатов файлов.
+Environment variables that override the paths:
+  * MP3STANDARDIZER_DATA_DIR - application data folder (settings, log, reports);
+  * MIXXX_DB_PATH            - path to the Mixxx database (mixxxdb.sqlite);
+  * MP3STANDARDIZER_LOG      - path to the rename log (rename_log.jsonl);
+  * MIXXX_BACKUP_DIR         - if set, the Mixxx database is copied here before each update;
+  * MIXXX_OLD_DUPES_DIR      - folder for old duplicate files.
 """
 import os
 import subprocess
 import sys
 
-# Платформа ('win32', 'darwin', 'linux', ...). Вынесена в константу, чтобы тесты
-# могли подменить её без изменения sys.platform.
+from . import product
+
+# Platform ('win32', 'darwin', 'linux', ...). Kept in a constant so that tests
+# can override it without changing sys.platform.
 PLATFORM = sys.platform
-
-APP_DIR_NAME = 'MP3Standardizer'
-
 
 def _home():
     return os.path.expanduser('~')
@@ -36,15 +35,19 @@ def _env_path(name):
     return os.path.abspath(value) if value else ''
 
 
-# --------------------------------------------------------------------------- папки приложения
+# --------------------------------------------------------------------------- application folders
 
 
-def app_data_dir():
-    """Папка данных приложения (настройки, журнал переименований, бэкапы файлов).
+def app_data_dir(program=None):
+    """Application data folder (settings, rename log, reports).
 
-    Windows: %LOCALAPPDATA%\\MP3Standardizer (или ~\\AppData\\Local\\MP3Standardizer)
-    macOS:   ~/Library/Application Support/MP3Standardizer
-    Linux:   $XDG_DATA_HOME/MP3Standardizer или ~/.local/share/MP3Standardizer
+    The folder name is MP3Standardizer for the full program and MP3Renamer for
+    the standalone one, so the two never share settings or logs. MP3 Doctor uses
+    the folder of MP3 Standardizer: it works with the same log.
+
+    Windows: %LOCALAPPDATA%\\<name> (or ~\\AppData\\Local\\<name>)
+    macOS:   ~/Library/Application Support/<name>
+    Linux:   $XDG_DATA_HOME/<name> or ~/.local/share/<name>
     """
     override = _env_path('MP3STANDARDIZER_DATA_DIR')
     if override:
@@ -56,37 +59,46 @@ def app_data_dir():
         base = os.path.join(_home(), 'Library', 'Application Support')
     else:
         base = (os.environ.get('XDG_DATA_HOME') or '').strip() or os.path.join(_home(), '.local', 'share')
-    return os.path.join(base, APP_DIR_NAME)
+    return os.path.join(base, (program or product.current()).data_dir_name)
 
 
 def settings_path():
-    return os.path.join(app_data_dir(), 'settings.json')
+    return os.path.join(app_data_dir(), product.current().settings_name)
 
 
 def default_rename_log():
-    """Постоянный JSONL-журнал переименований."""
+    """Permanent JSONL rename log."""
     env = _env_path('MP3STANDARDIZER_LOG')
     if env:
         return env
     return os.path.join(app_data_dir(), 'rename_log.jsonl')
 
 
-def backup_base_dir():
-    """Папка, в которой стандартизатор создаёт резервные копии и отчёты запусков."""
-    return os.path.join(app_data_dir(), 'backup')
+def other_rename_logs(log_path):
+    """Logs to read together with the default one: files renamed by MP3 Renamer are in its own log."""
+    if _env_path('MP3STANDARDIZER_DATA_DIR') or _env_path('MP3STANDARDIZER_LOG') \
+            or os.path.abspath(log_path) != os.path.abspath(default_rename_log()):
+        return []
+    path = os.path.join(app_data_dir(product.RENAMER), 'rename_log.jsonl')
+    return [path] if os.path.isfile(path) and os.path.abspath(path) != os.path.abspath(log_path) else []
 
 
-# --------------------------------------------------------------------------- база Mixxx
+def reports_dir():
+    """Folder with the run reports."""
+    return os.path.join(app_data_dir(), 'reports')
+
+
+# --------------------------------------------------------------------------- Mixxx database
 
 def _mixxx_db_candidates():
-    """Возможные пути к базе Mixxx для текущей ОС (первый существующий — основной)."""
+    """Possible Mixxx database paths for the current OS (the first existing one wins)."""
     plat = PLATFORM
     if plat == 'win32':
         base = (os.environ.get('LOCALAPPDATA') or '').strip() or os.path.join(_home(), 'AppData', 'Local')
         return [os.path.join(base, 'Mixxx', 'mixxxdb.sqlite')]
     if plat == 'darwin':
         return [os.path.join(_home(), 'Library', 'Application Support', 'Mixxx', 'mixxxdb.sqlite')]
-    # Linux, BSD и остальные POSIX: обычная установка, Flatpak, Snap
+    # Linux, BSD and other POSIX systems: regular install, Flatpak, Snap
     home = _home()
     return [
         os.path.join(home, '.mixxx', 'mixxxdb.sqlite'),
@@ -96,7 +108,7 @@ def _mixxx_db_candidates():
 
 
 def default_mixxx_db():
-    """База Mixxx по умолчанию. Переопределяется переменной MIXXX_DB_PATH."""
+    """Default Mixxx database. Overridden by the MIXXX_DB_PATH variable."""
     env = _env_path('MIXXX_DB_PATH')
     if env:
         return env
@@ -108,7 +120,7 @@ def default_mixxx_db():
 
 
 def _xdg_desktop_dir():
-    """Рабочий стол в Linux/BSD (учитывает локализованные имена из user-dirs.dirs)."""
+    """Desktop on Linux/BSD (respects localized names from user-dirs.dirs)."""
     config_home = (os.environ.get('XDG_CONFIG_HOME') or '').strip() or os.path.join(_home(), '.config')
     cfg = os.path.join(config_home, 'user-dirs.dirs')
     try:
@@ -129,32 +141,31 @@ def _xdg_desktop_dir():
 
 
 def desktop_dir():
-    """Папка рабочего стола (для бэкапов базы и старых дубликатов)."""
+    """Desktop folder (for old duplicates)."""
     if PLATFORM in ('win32', 'darwin'):
         return os.path.join(_home(), 'Desktop')
     return _xdg_desktop_dir()
 
 
 def default_db_backup_dir():
-    """Папка бэкапов базы Mixxx. По умолчанию — рабочий стол/MixxxDB_backup."""
-    env = _env_path('MIXXX_BACKUP_DIR')
-    if env:
-        return env
-    return os.path.join(desktop_dir(), 'MixxxDB_backup')
+    """Folder for copies of the Mixxx database, or '' (the default): no copies are made."""
+    return _env_path('MIXXX_BACKUP_DIR') or ''
 
 
 def default_old_dupes_dir():
-    """Папка для старых файлов-дубликатов (при --move-old)."""
+    """Folder for old duplicate files (with --move-old)."""
     env = _env_path('MIXXX_OLD_DUPES_DIR')
     if env:
         return env
-    return os.path.join(desktop_dir(), 'MP3Standardizer_старые_файлы')
+    # Folder name used before 1.2.0: keep using it if it is already there.
+    legacy = os.path.join(desktop_dir(), 'MP3Standardizer_\u0441\u0442\u0430\u0440\u044b\u0435_\u0444\u0430\u0439\u043b\u044b')
+    return legacy if os.path.isdir(legacy) else os.path.join(desktop_dir(), 'MP3Standardizer_old_files')
 
 
-# --------------------------------------------------------------------------- запущен ли Mixxx
+# --------------------------------------------------------------------------- is Mixxx running
 
 def _is_mixxx_name(name):
-    # Имя процесса может прийти в Windows-формате и при запуске на POSIX.
+    # The process name may come in Windows format even when running on POSIX.
     low = str(name or '').replace('\\', '/').rsplit('/', 1)[-1].strip().lower()
     return bool(low) and low.startswith('mixxx')
 
@@ -167,8 +178,21 @@ def _windows_mixxx_running():
     return 'mixxx.exe' in ((out.stdout or '') + ' ' + (out.stderr or '')).lower()
 
 
+def count_processes(image):
+    """Number of Windows processes with this EXE name (0 on other systems or if unknown)."""
+    if PLATFORM != 'win32':
+        return 0
+    try:
+        out = subprocess.run(['tasklist', '/NH', '/FO', 'CSV', '/FI', f'IMAGENAME eq {image}'],
+                             capture_output=True, text=True, errors='ignore',
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=10)
+    except Exception:
+        return 0
+    return (out.stdout or '').lower().count(f'"{image.lower()}"')
+
+
 def _linux_proc_mixxx_running():
-    """Быстрая проверка через /proc (Linux). Возвращает False, если /proc недоступен."""
+    """Quick check through /proc (Linux). Returns None if /proc is unavailable."""
     try:
         pids = os.listdir('/proc')
     except OSError:
@@ -197,7 +221,7 @@ def _linux_proc_mixxx_running():
 
 
 def _ps_mixxx_running():
-    """Запасная проверка для POSIX через ps (macOS, Linux без /proc, BSD)."""
+    """Fallback POSIX check through ps (macOS, Linux without /proc, BSD)."""
     try:
         out = subprocess.run(['ps', '-A', '-o', 'comm='], capture_output=True, text=True,
                              errors='ignore', timeout=10)
@@ -210,11 +234,13 @@ def _ps_mixxx_running():
 
 
 def is_mixxx_running():
-    """True, если процесс Mixxx сейчас запущен (Windows, Linux, macOS).
-    Возвращает:
-        True  – точно запущен,
-        False – точно остановлен,
-        None  – состояние неизвестно (ошибка проверки)."""
+    """Check whether a Mixxx process is running (Windows, Linux, macOS).
+
+    Returns:
+        True  - definitely running,
+        False - definitely stopped,
+        None  - unknown (the check failed).
+    """
     try:
         if PLATFORM == 'win32':
             return _windows_mixxx_running()
@@ -227,10 +253,10 @@ def is_mixxx_running():
         return None
 
 
-# --------------------------------------------------------------------------- время добавления файла
+# --------------------------------------------------------------------------- file added time
 
 def _linux_birthtime_ns(path):
-    """Время создания файла на Linux через statx(2) (ext4/btrfs/xfs и др.). 0 — если недоступно."""
+    """File creation time on Linux through statx(2) (ext4/btrfs/xfs etc.). 0 if unavailable."""
     try:
         import ctypes
         import struct
@@ -258,10 +284,10 @@ def _linux_birthtime_ns(path):
 
 
 def file_added_ns(path):
-    """Время добавления файла в наносекундах (для сортировки и нумерации треков).
+    """Time a file was added, in nanoseconds (for sorting and numbering tracks).
 
-    Windows — время создания файла; macOS/BSD — st_birthtime; Linux — statx btime
-    (если ФС его отдаёт), иначе время изменения. При ошибке — 0.
+    Windows: file creation time; macOS/BSD: st_birthtime; Linux: statx btime
+    (if the file system provides it), otherwise the modification time. 0 on error.
     """
     try:
         st = os.stat(path)

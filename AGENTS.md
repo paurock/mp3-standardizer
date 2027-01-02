@@ -1,116 +1,92 @@
-# Инструкция для агентов (как установить и работать с CLI)
+# Instructions for agents (installing and using the command line)
 
-Этот файл описывает, как агенты (и разработчики) должны установить и использовать CLI
-пакета `mp3standardizer` без окна. CLI работает на Windows, Linux и macOS.
+How agents and developers install and use the command line without a window. It works on Windows, Linux and macOS.
 
-## Установка
+- `mp3std`: MP3 Standardizer, works with the Mixxx library.
+- `mp3doctor`: MP3 Doctor, only checks and heals the Mixxx database; never renames files.
+- `mp3rename`: MP3 Renamer, standalone; never reads or changes the Mixxx database.
 
-Из корня репозитория:
+## Installation
 
-```powershell
+```shell
 python -m pip install -e .
-```
-
-или без установки (из исходников):
-
-```powershell
-python -m mp3standardizer --version
-```
-
-Проверка установки:
-
-```powershell
 mp3std --version
+mp3rename --version
+mp3doctor --version
 ```
 
-## Запуск CLI
+Without installation: `python -m mp3standardizer ...`, `python -m mp3standardizer.doctor ...` and `python -m mp3standardizer.renamer ...`.
 
-Все команды доступны через `mp3std` (или через `python -m mp3standardizer ...`).
+Use `--lang en` (or `MP3STANDARDIZER_LANG=en`) for stable English output.
 
-### `mp3std standardize PATH [опции]`
+## Commands
 
-Стандартизировать имена и теги MP3 (папка целиком или отдельные файлы).
+### `standardize PATH... [options]` (both programs)
 
-Опции:
-- `--recursive` — для папки включить подпапки.
-- `--number` — нумеровать файлы `10.`, `20.`, … по времени добавления.
-- `--no-online` — не искать альбом/год/жанр/обложку в Deezer/iTunes.
-- `--preview` — показать действия, ничего не менять.
-- `--on-conflict keep-both|skip` — поведение при конфликте имён (по умолчанию `keep-both`).
-- `--prefer-cued` — автоматически оставить файл с метками Mixxx, если метки есть только у него.
-- `--json` — вывести итог в JSON (журнал идёт в stderr).
+Standardize MP3 names and tags (folders or files).
 
-### `mp3std update-db [опции]`
+- `--recursive`: include subfolders.
+- `--number`: number files `10.`, `20.`, … by the time they were added.
+- `--no-online`: no Deezer/iTunes lookup.
+- `--preview`: show the actions, change nothing.
+- `--reprocess`: also process files that the rename log lists as done (skipped by default).
+- `--on-conflict keep-both|skip`: what to do on a name conflict (default `keep-both`).
+- `--prefer-cued`: `mp3std` only; keep the file with more user-set Mixxx cues and delete the other one; equal numbers follow `--on-conflict`.
+- `--json`: JSON summary on stdout, the log goes to stderr.
 
-Предпросмотр или применение обновления базы Mixxx по журналу переименований.
+### `resume [--list] [--discard] [--yes] [--json]` (both programs)
 
-Опции:
-- `--apply` — применить изменения (иначе предпросмотр).
-- `--yes` — не спрашивать подтверждение (для скриптов).
-- `--db PATH`, `--log PATH`, `--backup-dir DIR`, `--old-dupes-dir DIR` — переопределить пути.
-- `--move-old` — переместить старые дубликаты файлов после успешного обновления.
-- `--no-scan` — не искать файл по всей библиотеке (только точный путь и папка из базы).
-- `--json` — вывести итог в JSON.
+Continue the latest interrupted run from the same file with its original options. `--list` only lists the runs, `--discard` forgets them.
 
-Без `--apply` — только предпросмотр. Без `--yes` и без TTY — применение не запускается (нужна явная подтверждение).
+### `mp3doctor check`, `mp3doctor heal [--apply] [--yes]`, `mp3std heal [--apply] [--yes]`
 
-### `mp3std run PATH [опции]`
+Check the log, the disk and the Mixxx database after an interruption, moved folders or a Mixxx rescan. Changes nothing without `--apply`. Options: `--deep` (read every MP3 file), `--no-scan`, `--db PATH`, `--log PATH`, `--json`. `mp3std heal` has the alias `check-and-heal`; `mp3doctor info` shows the version and paths.
 
-Пайплайн: стандартизация выбранных треков + (по умолчанию) обновление базы.
+### `mp3std update-db [options]`
 
-Опции: как у `standardize`, плюс:
-- `--no-db` — не обновлять базу;
-- `--preview` — предпросмотр (без применения к базе);
-- `--yes` — не спрашивать подтверждение перед обновлением базы.
+Preview or apply all changes of the rename log that are missing in the Mixxx database. Can be repeated.
 
-### `mp3std doctor [--json]`
+- `--apply`: apply the changes (preview otherwise).
+- `--yes`: do not ask for confirmation.
+- `--db PATH`, `--log PATH`, `--backup-dir DIR`, `--old-dupes-dir DIR`: override the paths. The database is copied only if `--backup-dir` or `MIXXX_BACKUP_DIR` is set.
+- `--move-old`: move old duplicate files after a successful update.
+- `--no-scan`: do not search the whole library for a file.
+- `--json`
 
-Показать версию, платформу, пути (данные, журнал, база Mixxx, бэкапы, старые дубликаты), состояние Mixxx и наличие Tkinter. `--json` выводит данные в JSON.
+### `mp3std run PATH... [options]`
 
-### `mp3std gui [pipeline|standardize|update-db]`
+Standardization and then the database update. Options of `standardize` and `update-db`, plus `--no-db`.
 
-Открыть окно (Windows). Интерактивно.
+### `doctor [--json]`, `gui` (both programs)
 
-## Поведение и коды возврата
+Show the version, the paths and the open window (`instance` in JSON); open the window or show the one that is already open. `mp3std gui [pipeline|standardize|update-db]`.
 
-- `0` — успех.
-- `1` — ошибка (ошибки обработки файлов, проблемы с базой и т.п.).
-- `2` — неверные аргументы или действие отклонено (например, нет `--yes` без терминала).
-- `3` — выполнено, но есть замечания (треки на проверку, конфликты, предупреждения).
+## Exit codes
 
-## Переменные окружения (переопределяют пути по умолчанию)
+- `0`: success.
+- `1`: error, or the run was interrupted (continue with `resume`).
+- `2`: wrong arguments or a refused action (for example, no `--yes` without a terminal).
+- `3`: done with remarks (tracks to review, conflicts, warnings).
 
-- `MP3STANDARDIZER_DATA_DIR` — папка данных приложения (настройки, журнал, бэкапы файлов).
-- `MIXXX_DB_PATH` — путь к базе Mixxx.
-- `MP3STANDARDIZER_LOG` — путь к журналу переименований.
-- `MIXXX_BACKUP_DIR` — папка бэкапов базы.
-- `MIXXX_OLD_DUPES_DIR` — папка для старых дубликатов.
+## Environment variables
 
-Пример безопасного использования на копии базы (тесты):
+`MP3STANDARDIZER_DATA_DIR`, `MP3STANDARDIZER_LANG`, `MP3STANDARDIZER_LOG`, `MP3STANDARDIZER_UPDATE_CHECK`, `MIXXX_DB_PATH`, `MIXXX_BACKUP_DIR`, `MIXXX_OLD_DUPES_DIR`. See README.md.
+
+Safe use on a copy of the database:
 
 ```powershell
 $env:MP3STANDARDIZER_DATA_DIR = "C:\Temp\data"
 $env:MIXXX_DB_PATH = "C:\Temp\mixxxdb_copy.sqlite"
-$env:MIXXX_BACKUP_DIR = "C:\Temp\backup"
 mp3std update-db --apply --yes
 ```
 
-## Тесты
+## Safety
 
-```powershell
-python -m unittest discover -s tests
-```
+- Close Mixxx before changing files or the database. `mp3std` checks this and refuses to work otherwise.
+- Use copies of the database and music for tests.
+- No copies of music files are made. A merge deletes a file for good; the command line never merges unless `--prefer-cued` is given.
+- Only one process at a time changes files of a data folder; another one exits with code `1`.
 
-## Безопасность
+## Development
 
-- Перед применением к базе Mixxx закройте Mixxx. CLI проверяет это и откажет, если Mixxx запущен.
-- `--apply` требует явного подтверждения (или `--yes`). Без подтверждения применение не происходит.
-- Для тестов используйте копию базы и окружение, описанное выше. Реальная база и журнал не трогаются.
-
-## Окна (GUI)
-
-Окна на Tkinter ориентированы на Windows. Для других ОС CLI — основной способ работы.
-
----
-
-Если нужно добавить флаг или команду, редактируйте `mp3standardizer/cli.py` (сборщик аргументов в `build_parser`) и добавьте обработчик в соответствующую функцию. Ядро при этом менять не нужно.
+Tests: `python -m unittest discover -s tests`. Languages: `python tools/i18n_tool.py check`. Architecture and rules: [CONTRIBUTING.md](CONTRIBUTING.md). Options shared by both programs are defined in `mp3standardizer/cli_common.py`, those of `mp3std` in `mp3standardizer/cli.py`.

@@ -1,23 +1,25 @@
 # -*- coding: utf-8 -*-
-"""Выбор файлов или папки одной кнопкой.
+"""Pick files or a folder with one button.
 
-На Windows — системное окно GetOpenFileNameW с кнопкой «Выбрать»:
-  * отмечены файлы → ('files', [пути]);
-  * ничего не отмечено и нажата «Выбрать» → ('folder', открытая в окне папка);
-  * «Отмена» / Esc / закрытие окна → (None, None).
-На других ОС (или если нативный вызов недоступен) — запасной вариант на Tkinter.
+On Windows this is the system GetOpenFileNameW dialog with a "Select" button:
+  * files selected → ('files', [paths]);
+  * nothing selected and "Select" clicked → ('folder', the folder open in the dialog);
+  * Cancel / Esc / closing the window → (None, None).
+On other OSes (or if the native call is unavailable) a Tkinter fallback is used.
 """
 import os
 
+from ..i18n import tr
+
 
 def _pick_windows_files_or_folder(owner, initialdir, title):
-    """Системное окно выбора: файлы (можно несколько) или папка.
+    """System dialog: files (several are allowed) or a folder.
 
-    Кнопка подтверждения в окне называется «Выбрать»:
-      * отмечены файлы → возвращаются выбранные файлы;
-      * ничего не отмечено → возвращается папка, открытая в окне;
-      * «Отмена» / Esc / закрытие окна → (None, None), выбор не меняется.
-    Возвращает (kind, value): ('files', [пути]) | ('folder', путь) | (None, None).
+    The confirmation button is called "Select":
+      * files selected → the selected files are returned;
+      * nothing selected → the folder open in the dialog is returned;
+      * Cancel / Esc / closing the window → (None, None), the selection does not change.
+    Returns (kind, value): ('files', [paths]) | ('folder', path) | (None, None).
     """
     import ctypes
     from ctypes import wintypes
@@ -156,7 +158,7 @@ def _pick_windows_files_or_folder(owner, initialdir, title):
                             user32.GetWindowTextW(edit, text, n + 1)
                             no_files = not text.value.strip()
                     if no_files:
-                        # Ничего не выбрано — «Выбрать» означает текущую папку.
+                        # Nothing is selected: "Select" means the current folder.
                         choose_folder['flag'] = True
                         user32.PostMessageW(h, WM_COMMAND, IDCANCEL, 0)
                         return 0
@@ -197,7 +199,7 @@ def _pick_windows_files_or_folder(owner, initialdir, title):
                     if nm.code == CDN_INITDONE:
                         btn = user32.GetDlgItem(dlg, IDOK)
                         if btn:
-                            user32.SetWindowTextW(btn, 'Выбрать')
+                            user32.SetWindowTextW(btn, tr('Select'))
                         install_subclass(dlg)
         except Exception:
             pass
@@ -211,7 +213,7 @@ def _pick_windows_files_or_folder(owner, initialdir, title):
     except Exception:
         hwnd = None
     ofn.hwndOwner = hwnd
-    ofn.lpstrFilter = 'MP3-файлы (*.mp3)\0*.mp3\0Все файлы (*.*)\0*.*\0\0'
+    ofn.lpstrFilter = '%s (*.mp3)\0*.mp3\0%s (*.*)\0*.*\0\0' % (tr('MP3 files'), tr('All files'))
     ofn.nFilterIndex = 1
     ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
     ofn.nMaxFile = len(buf)
@@ -242,29 +244,29 @@ def _pick_windows_files_or_folder(owner, initialdir, title):
     if err:
         raise OSError(f'GetOpenFileNameW error 0x{err:08x}')
     if choose_folder['flag']:
-        # Нажата кнопка «Выбрать» без выбранных файлов — берём открытую папку.
+        # "Select" was clicked with no files selected: take the open folder.
         folder = folder_holder['path'] or initialdir
         if folder and os.path.isdir(folder):
             return 'folder', folder
-    # «Отмена» / Esc / закрытие окна — выбор не меняем.
+    # Cancel / Esc / closing the window: the selection does not change.
     return None, None
 
 
 def pick_files_or_folder(owner, initialdir, title):
-    """Одна кнопка выбора: вернуть ('files', [...]) или ('folder', путь)."""
+    """One pick button: return ('files', [...]) or ('folder', path)."""
     if os.name == 'nt':
         try:
             return _pick_windows_files_or_folder(owner, initialdir, title)
         except Exception:
             pass
-    # Запасной вариант (не Windows или системный вызов недоступен).
+    # Fallback (not Windows, or the system call is unavailable).
     from tkinter import filedialog
     paths = filedialog.askopenfilenames(
         parent=owner, title=title, initialdir=initialdir,
-        filetypes=[('MP3-файлы', '*.mp3'), ('Все файлы', '*.*')])
+        filetypes=[(tr('MP3 files'), '*.mp3'), (tr('All files'), '*.*')])
     if paths:
         return 'files', list(paths)
-    d = filedialog.askdirectory(parent=owner, title='Выберите папку целиком', initialdir=initialdir)
+    d = filedialog.askdirectory(parent=owner, title=tr('Select a whole folder'), initialdir=initialdir)
     if d:
         return 'folder', d
     return None, None

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Генерация Windows VERSIONINFO для PyInstaller из версии пакета."""
+"""Generate Windows VERSIONINFO for PyInstaller from the package version."""
 import os
 import re
 
@@ -11,8 +11,8 @@ def _version_parts(version):
     return tuple((parts + [0, 0, 0, 0])[:4])
 
 
-def version_info_text(file_description, internal_name, original_filename):
-    """Вернуть содержимое PyInstaller --version-file с актуальной версией пакета."""
+def version_info_text(file_description, internal_name, original_filename, product_name='MP3 Standardizer'):
+    """Return the PyInstaller --version-file content with the current package version."""
     version = str(__version__)
     parts = _version_parts(version)
     values = {
@@ -21,7 +21,7 @@ def version_info_text(file_description, internal_name, original_filename):
         'FileVersion': version,
         'InternalName': str(internal_name),
         'OriginalFilename': str(original_filename),
-        'ProductName': 'MP3 Standardizer',
+        'ProductName': str(product_name),
         'ProductVersion': version,
         'LegalCopyright': 'Copyright © 2027 Paurock',
     }
@@ -45,9 +45,10 @@ def version_info_text(file_description, internal_name, original_filename):
     ) % (parts, parts, strings)
 
 
-def write_version_file(path, file_description, internal_name, original_filename):
-    """Записать VERSIONINFO для PyInstaller; возвращает абсолютный путь."""
+def write_version_file(path, file_description, internal_name, original_filename,
+                       product_name='MP3 Standardizer'):
+    """Write VERSIONINFO for PyInstaller; returns the absolute path."""
     target = os.path.abspath(path)
     with open(target, 'w', encoding='utf-8') as stream:
-        stream.write(version_info_text(file_description, internal_name, original_filename))
+        stream.write(version_info_text(file_description, internal_name, original_filename, product_name))
     return target
