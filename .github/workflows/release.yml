@@ -90,7 +90,7 @@ jobs:
 
       - name: Build Windows updater executable
         run: >-
-          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          python -m PyInstaller --noconfirm --clean --onefile
           --name mp3std_updater --version-file updater_version.txt --collect-submodules mp3standardizer entry_updater.py
 
       - name: Smoke test CLI executable
