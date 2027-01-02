@@ -3,10 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MP3 Standardizer: tidy MP3 files for Mixxx</title>
-<meta name="description" content="Free open-source programs that clean up MP3 names and tags and keep your Mixxx cues, playlists and ratings in place.">
-<meta property="og:title" content="MP3 Standardizer">
-<meta property="og:description" content="Free open-source programs that clean up MP3 names and tags and keep your Mixxx cues in place.">
+<title>Free useful programs for DJs: MP3 Standardizer for Mixxx</title>
+<meta name="description" content="Free useful programs for DJs, open source. Clean up MP3 names and tags, keep the cues, playlists and ratings in Mixxx, repair its database.">
+<link rel="alternate" hreflang="en" href="https://paurock.github.io/mp3-standardizer/?lang=en">
+<link rel="alternate" hreflang="ru" href="https://paurock.github.io/mp3-standardizer/?lang=ru">
+<link rel="alternate" hreflang="x-default" href="https://paurock.github.io/mp3-standardizer/">
+<meta property="og:title" content="Free useful programs for DJs: MP3 Standardizer for Mixxx">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://paurock.github.io/mp3-standardizer/">
+<meta property="og:description" content="Free useful programs for DJs, open source. Clean up MP3 names and tags, keep the cues, playlists and ratings in Mixxx, repair its database.">
 <meta name="theme-color" content="#0b1437">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1437'/%3E%3Cpath d='M7 13v6M12 9v14M20 7v18M25 12v8' stroke='%23fff' stroke-width='2.6' stroke-linecap='round'/%3E%3Cpath d='M16 5v22' stroke='%23e0266b' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preload" href="fonts/unbounded-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -69,7 +74,7 @@ h2{font-weight:500;font-size:clamp(1.5rem,3vw,2.125rem);line-height:1.25}
 .command code{flex:1;padding:16px 18px;font:400 .9375rem/1.5 ui-monospace,Consolas,Menlo,monospace;overflow-x:auto;white-space:pre}
 .command button{border:0;background:var(--dusk);color:#fff;padding:0 20px}
 .command button:hover{background:#30438a}
-.unix{border-top:1px solid var(--line);padding-top:30px}
+.unix{border-top:1px solid var(--line);padding:30px 0}
 .unix p{max-width:70ch}
 .unix p+.command{margin-top:12px}.unix .command+p{margin-top:26px}
 .program code{font:.9375rem ui-monospace,Consolas,Menlo,monospace}
@@ -143,7 +148,7 @@ footer{margin-top:64px;padding-top:24px;border-top:1px solid #2c3c7c;color:var(-
 <section class="get" id="download">
   <div class="in">
     <div class="get-head">
-      <h2 data-t="choose">Choose a program</h2>
+      <h2 data-t="choose">Free useful programs for DJs</h2>
       <div class="pick" id="os" role="group" aria-label="System">
         <button type="button" data-os="windows" aria-pressed="true">Windows</button>
         <button type="button" data-os="unix" aria-pressed="false" data-t="unix">Linux and macOS</button>
@@ -223,11 +228,12 @@ const FORM_KEY = '2032d149-3e8e-4c42-9227-bf407fb54af4';
 const REPO = 'paurock/mp3-standardizer';
 
 const RU = {
- title:'MP3 Standardizer: порядок в MP3 для Mixxx',
+ title:'Бесплатные полезные программы для диджеев: MP3 Standardizer для Mixxx',
+ about:'Бесплатные полезные программы для диджеев с открытым кодом. Приводят в порядок имена и теги MP3, сохраняют метки, плейлисты и рейтинг в Mixxx, чинят его базу.',
  h1:'Порядок в именах. Метки на месте.',
  lead:'Программа приводит имена MP3-файлов к одному виду, чистит теги и сообщает Mixxx, где теперь лежат файлы. Метки, плейлисты и рейтинг остаются при треках.',
  nav_guide:'Инструкция', download:'Скачать', free:'Бесплатно, без рекламы, с открытым кодом',
- choose:'Выберите программу', unix:'Linux и macOS',
+ choose:'Бесплатные полезные программы для диджеев', unix:'Linux и macOS',
  unix1:'Готовых файлов для этих систем пока нет. Нужен Python 3.8 или новее, одна команда установит все три программы:',
  unix2:'Для окон также нужен Tkinter (в Ubuntu и Debian это пакет python3-tk). Окна рассчитаны на Windows и здесь выглядят проще. Всё работает и из командной строки.',
  copy:'Копировать', start:'Запуск:',
@@ -246,7 +252,8 @@ const RU = {
  github_hint:'Откроется GitHub с вашим текстом: там нужен аккаунт, а сообщение увидят все.',
  via:'Сообщение придёт автору на почту через сервис Web3Forms.',
  sending:'Отправляем…', sent:'Сообщение отправлено.', failed:'Не удалось отправить. Проверьте интернет и попробуйте ещё раз: текст сохранён.'};
-const EN = {title:document.title, copied:'Copied', version:'Version', mb:'MB', send:'Send', github:'Continue on GitHub',
+const about = document.querySelector('meta[name=description]');
+const EN = {title:document.title, about:about.content, copied:'Copied', version:'Version', mb:'MB', send:'Send', github:'Continue on GitHub',
  github_hint:'GitHub opens with your text. You need an account there, and the message is public.',
  via:'The message goes to the author by email through the Web3Forms service.',
  sending:'Sending…', sent:'The message is sent.', failed:'The message was not sent. Check the connection and try again: the text is still here.'};
@@ -270,7 +277,7 @@ function draw(){
 }
 function setLang(code, save){
   T = code === 'ru' ? RU : EN;
-  document.documentElement.lang = code; document.title = T.title;
+  document.documentElement.lang = code; document.title = T.title; about.content = T.about;
   $$('[data-t]').forEach(e => e.textContent = T[e.dataset.t]);
   loadGuide(code);
   press('#lang','lang',code); if (save) store.set('lang', code); draw();
