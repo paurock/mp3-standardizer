@@ -350,10 +350,12 @@ class UpdaterCliTests(unittest.TestCase):
 
 class SettingsGuardTests(unittest.TestCase):
     def test_should_check_respects_settings(self):
-        self.assertFalse(su.should_check(settings={'update_check': False}))
-        self.assertTrue(su.should_check(settings={'update_check': True}, state_path='missing-state.json'))
-        self.assertTrue(su.should_check(settings={}))
-        self.assertFalse(su.should_check(disabled=True))
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'missing-state.json')
+            self.assertFalse(su.should_check(settings={'update_check': False}, state_path=path))
+            self.assertTrue(su.should_check(settings={'update_check': True}, state_path=path))
+            self.assertTrue(su.should_check(settings={}, state_path=path))
+            self.assertFalse(su.should_check(disabled=True, state_path=path))
 
     def test_should_check_throttles_for_24_hours(self):
         with tempfile.TemporaryDirectory() as d:
