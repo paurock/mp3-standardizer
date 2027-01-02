@@ -171,7 +171,8 @@ def cmd_standardize(args):
         return EXIT_USAGE
     resolver = _conflict_resolver(args.on_conflict)
     kwargs = dict(recursive=args.recursive, number=args.number, online=not args.no_online,
-                  preview=args.preview, log=_log_fn(args.json), conflict_resolver=resolver)
+                  preview=args.preview, log=_log_fn(args.json), conflict_resolver=resolver,
+                  prefer_cued=args.prefer_cued)
     summaries = []
     try:
         for folder in folders:
@@ -307,7 +308,8 @@ def cmd_run(args):
             preview=args.preview, db_path=db_path, log_path=log_path,
             backup_dir=backup_dir, old_dupes_dir=old_dupes_dir,
             scan_library=not args.no_scan, move_old=args.move_old,
-            log=_log_fn(args.json), conflict_resolver=_conflict_resolver(args.on_conflict))
+            log=_log_fn(args.json), conflict_resolver=_conflict_resolver(args.on_conflict),
+            prefer_cued=args.prefer_cued)
     except SystemExit as ex:
         print(str(ex), file=sys.stderr)
         return EXIT_ERROR
@@ -418,6 +420,8 @@ def build_parser():
     p.add_argument('--preview', action='store_true', help='только показать, ничего не менять')
     p.add_argument('--on-conflict', choices=('keep-both', 'skip'), default='keep-both',
                    help='что делать при конфликте имён (по умолчанию оставить оба файла)')
+    p.add_argument('--prefer-cued', action='store_true',
+                   help='при конфликте автоматически оставить файл с метками Mixxx, если метки есть только у него')
     p.add_argument('--json', action='store_true', default=argparse.SUPPRESS, help='вывести итог в JSON')
     p.set_defaults(func=cmd_standardize)
 
@@ -451,6 +455,8 @@ def build_parser():
     p.add_argument('--no-scan', action='store_true', help='не искать файл по всей библиотеке')
     p.add_argument('--on-conflict', choices=('keep-both', 'skip'), default='keep-both',
                    help='что делать при конфликте имён')
+    p.add_argument('--prefer-cued', action='store_true',
+                   help='при конфликте автоматически оставить файл с метками Mixxx, если метки есть только у него')
     p.add_argument('--json', action='store_true', default=argparse.SUPPRESS, help='вывести итог в JSON')
     p.set_defaults(func=cmd_run)
 
