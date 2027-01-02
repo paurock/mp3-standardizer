@@ -179,7 +179,9 @@ class WindowTests(InstanceCase):
             minimized += self.window() == 'minimized'
             second = self.launch(WINDOW)
             self.assertEqual(second.wait(30), 0)
-            self.wait_for(lambda: self.window() == 'normal', 5)
+            # macOS reports any window that fills the screen as zoomed
+            shown = ('normal', 'zoomed') if sys.platform == 'darwin' else ('normal',)
+            self.wait_for(lambda: self.window() in shown, 5)
             self.assertIsNone(first.poll())
             self.assertEqual(ins.status()['pid'], pid)
         if sys.platform == 'win32':

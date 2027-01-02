@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  # Changes of the packaging are built and tested without publishing
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+      - "mp3standardizer/__init__.py"
 
 permissions:
   contents: write
@@ -31,6 +37,7 @@ jobs:
           python -m pip install -e . pyinstaller
 
       - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         run: |
           $version = python -c "from mp3standardizer import __version__; print(__version__)"
@@ -51,13 +58,31 @@ jobs:
           .\dist\standardizer\mp3std_cli.exe doctor --json | Set-Content -Path doctor.json -Encoding utf8
           python -c "import json; json.load(open('doctor.json', encoding='utf-8-sig'))"
 
-      - name: Smoke test GUI executable
+      - name: Smoke test GUI executables
         shell: pwsh
         run: |
-          if (-not (Test-Path .\dist\standardizer\mp3std_gui.exe)) {
-            throw "GUI executable missing"
+          foreach ($program in @('standardizer\mp3std', 'renamer\mp3renamer')) {
+            $env:MP3STANDARDIZER_DATA_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid())
+            $env:MP3STANDARDIZER_UPDATE_CHECK = '0'
+            $gui = (Resolve-Path ".\dist\${program}_gui.exe").Path
+            $cli = (Resolve-Path ".\dist\${program}_cli.exe").Path
+            $first = Start-Process $gui -WindowStyle Minimized -PassThru
+            $state = $null
+            foreach ($i in 1..60) {
+              Start-Sleep 1
+              $state = (& $cli doctor --json | ConvertFrom-Json).instance
+              if ($state.responding) { break }
+            }
+            if (-not $state.responding) { throw "$gui did not open its window" }
+            # a second launch shows the first window and exits
+            $second = Start-Process $gui -PassThru
+            if (-not $second.WaitForExit(30000)) { throw "The second copy of $gui keeps running" }
+            if ($second.ExitCode -ne 0) { throw "The second copy exited with code $($second.ExitCode)" }
+            $after = (& $cli doctor --json | ConvertFrom-Json).instance
+            if ($after.pid -ne $state.pid -or $after.window -notin 'normal', 'zoomed') { throw "Wrong window: $($after | ConvertTo-Json)" }
+            Get-Content "$env:MP3STANDARDIZER_DATA_DIR\events.log"
+            Stop-Process -Id $after.pid
           }
-          Write-Host "GUI executable present"
 
       - name: Smoke test updater executable
         shell: pwsh
@@ -113,6 +138,10 @@ jobs:
             }
           }
 
+      - name: Take the release notes from the changelog
+        run: |
+          python -c "import re, mp3standardizer as m; t = open('CHANGELOG.md', encoding='utf-8').read(); open('dist/NOTES.md', 'w', encoding='utf-8').write(re.search(r'## \[' + re.escape(m.__version__) + r'\][^\n]*\n(.*?)(?=\n## \[)', t, re.S).group(1).strip())"
+
       - name: Upload executables
         uses: actions/upload-artifact@v4
         with:
@@ -120,10 +149,12 @@ jobs:
           path: |
             dist/standardizer/*
             dist/renamer/*
+            dist/NOTES.md
 
   # One tag publishes two separate releases from the same commit, so a fix in the
   # shared core always reaches both programs.
   publish-release:
+    if: startsWith(github.ref, 'refs/tags/')
     needs: build-windows
     runs-on: ubuntu-latest
     steps:
@@ -154,6 +185,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: MP3 Standardizer ${{ github.ref_name }}
+          body_path: dist/NOTES.md
           generate_release_notes: true
           make_latest: true
           files: dist/standardizer/*
