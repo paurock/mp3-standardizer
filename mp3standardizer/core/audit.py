@@ -163,15 +163,21 @@ def audit(db_path, known=(), scan_library=True, deep=False, progress=None, shoul
     files = _library_files(roots) if scan_library else {}
     away = [root for root in roots if not os.path.isdir(mx.from_db_path(root))]
     in_database = {fs.norm_key(t['location']) for t in tracks}
+    any_case = {mx.to_db_path(path).lower(): path for path, _ in files.values()}
     lost = []
     for track in tracks:
         if track['mixxx_deleted']:
             continue
         if os.path.isfile(mx.from_db_path(track['location'])):
-            # Windows opens the file in any letter case, but Mixxx looks for the exact one
-            path = files.get(fs.norm_key(track['location']), ('',))[0]
-            if track['fs_deleted'] and path and mx.to_db_path(path) != track['location']:
+            # Windows and macOS open the file in any letter case, but Mixxx looks for the exact one
+            path = ''
+            if track['fs_deleted']:
+                path = any_case.get(track['location'].lower(), '')
+                if path and mx.to_db_path(path) == track['location']:
+                    path = ''
+            if path:
                 try:
+                    in_database.add(fs.norm_key(path))
                     result['moved'].append(_moved_entry(track, path, track['filesize'], os.path.getsize(path)))
                 except Exception:
                     pass  # unreadable: leave it to the user

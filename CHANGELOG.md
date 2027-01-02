@@ -17,7 +17,7 @@ All notable changes. The format is based on [Keep a Changelog](https://keepachan
 ### Fixed
 
 - A track stayed missing if the log knew its new name but the file had been replaced or renamed again since then.
-- On Windows a track stayed missing in Mixxx if only the letter case of its file name had changed.
+- On Windows and macOS a track stayed missing in Mixxx if only the letter case of its file name had changed.
 
 ## [1.3.0] - 2027-01-02
 
