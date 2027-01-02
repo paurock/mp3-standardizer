@@ -23,7 +23,7 @@ Current version: **1.2.0**. Interface languages: English and Russian; [more can 
 
 ## Installation
 
-**Windows.** Download the EXE of the program you need from [Releases](https://github.com/paurock/mp3-standardizer/releases): `renamer-v…` for MP3 Renamer, `doctor-v…` for MP3 Doctor, `v…` for MP3 Standardizer. Python is not required.
+**Windows:** download the programs from **[paurock.github.io/mp3-standardizer](https://paurock.github.io/mp3-standardizer/)**. The step-by-step guide is there and here: **[English](docs/guide.en.md)**, **[Русский](docs/guide.ru.md)**. Python is not required. All versions are in [Releases](https://github.com/paurock/mp3-standardizer/releases).
 
 **From source (Windows, Linux, macOS).** Python 3.8+ is required; Tkinter only for the windows.
 

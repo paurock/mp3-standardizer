@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MP3 Standardizer: tidy MP3 files for Mixxx</title>
+<meta name="description" content="Free open-source programs that clean up MP3 names and tags and keep your Mixxx cues, playlists and ratings in place.">
+<meta property="og:title" content="MP3 Standardizer">
+<meta property="og:description" content="Free open-source programs that clean up MP3 names and tags and keep your Mixxx cues in place.">
+<meta name="theme-color" content="#0b1437">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1437'/%3E%3Cpath d='M7 13v6M12 9v14M20 7v18M25 12v8' stroke='%23fff' stroke-width='2.6' stroke-linecap='round'/%3E%3Cpath d='M16 5v22' stroke='%23e0266b' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/unbounded-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:Unbounded;src:url(fonts/unbounded-latin-wght-normal.woff2) format("woff2");font-weight:200 900;font-display:swap;unicode-range:U+0000-00FF,U+2013-2014,U+2018-201E,U+2026}
+@font-face{font-family:Unbounded;src:url(fonts/unbounded-cyrillic-wght-normal.woff2) format("woff2");font-weight:200 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+2116}
+@font-face{font-family:"Golos Text";src:url(fonts/golos-text-latin-wght-normal.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0000-00FF,U+2013-2014,U+2018-201E,U+2026}
+@font-face{font-family:"Golos Text";src:url(fonts/golos-text-cyrillic-wght-normal.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+2116}
+:root{--night:#0b1437;--deep:#070d26;--dusk:#22326f;--star:#c8d2f4;--ink:#131b3d;--quiet:#56608a;--line:#dde2f1;--berry:#cf1b5c;--berry-down:#ab1149}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{font:400 1.0625rem/1.55 "Golos Text",system-ui,sans-serif;color:var(--ink);background:#fff}
+.in{width:min(1120px,100% - 48px);margin-inline:auto}
+h1,h2,h3{font-family:Unbounded,"Golos Text",sans-serif;text-wrap:balance}
+a{color:inherit}
+:focus-visible{outline:3px solid #ff7aa8;outline-offset:3px;border-radius:4px}
+button{font:inherit;color:inherit;cursor:pointer}
+.main-button{display:inline-block;border:0;border-radius:10px;background:var(--berry);color:#fff;font-weight:600;padding:14px 26px;text-decoration:none;text-align:center}
+.main-button:hover{background:var(--berry-down)}
+.main-button[disabled]{opacity:.6;cursor:default}
+
+.sky{background:linear-gradient(var(--deep),var(--night) 55%,var(--dusk));color:#fff;overflow:hidden}
+.top{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:22px 0}
+.brand{font:600 1rem Unbounded,sans-serif;text-decoration:none}
+.top nav{display:flex;align-items:center;gap:22px}
+.top nav a{color:var(--star)}
+.pick{display:inline-flex;border:1px solid;border-radius:8px;overflow:hidden}
+.pick button{border:0;background:none;padding:6px 13px}
+.pick button[aria-pressed=true]{font-weight:600}
+.top .pick{border-color:#5668ad}
+.top .pick button{color:var(--star)}
+.top .pick button[aria-pressed=true]{background:#fff;color:var(--night)}
+.hero{padding:clamp(48px,8vw,104px) 0 clamp(20px,3vw,40px)}
+h1{font-weight:500;font-size:clamp(2rem,5.3vw,4rem);line-height:1.14;letter-spacing:-.015em;max-width:17ch}
+.lead{max-width:56ch;margin:24px 0 32px;font-size:1.1875rem;color:var(--star)}
+.hero p:last-child{margin-top:16px;color:var(--star)}
+.wave{display:block;width:100%;height:clamp(170px,20vw,300px)}
+.wave path{fill:none;stroke:#fff;stroke-linecap:round}
+.wave .s1{stroke-width:2.4;opacity:.5}.wave .s2{stroke-width:3.8;opacity:.75}.wave .s3{stroke-width:5.4}
+.wave .cue{stroke:#ff3f80;stroke-width:3;fill:#ff3f80}
+.names{display:flex;justify-content:space-between;gap:8px 40px;flex-wrap:wrap;padding:18px 0 40px;overflow-wrap:anywhere}
+.names span:first-child{color:#a9b6e6}
+.names span:last-child{font-weight:600}
+
+.get{padding:clamp(56px,8vw,96px) 0}
+.get-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px;margin-bottom:28px}
+h2{font-weight:500;font-size:clamp(1.5rem,3vw,2.125rem);line-height:1.25}
+.get .pick{border-color:var(--ink)}
+.get .pick button{padding:10px 18px}
+.get .pick button[aria-pressed=true]{background:var(--ink);color:#fff}
+.program{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:12px 48px;align-items:center;padding:30px 0;border-top:1px solid var(--line)}
+.program h3{font-weight:500;font-size:1.3125rem;margin-bottom:8px}
+.program p{max-width:62ch}
+.program .for{color:var(--quiet);margin-top:6px}
+.program .main-button{display:block}
+.program:not(.first) .main-button{background:#fff;color:var(--berry);box-shadow:inset 0 0 0 2px var(--berry)}
+.program:not(.first) .main-button:hover{background:#fdeef4}
+.program small{display:block;text-align:center;margin-top:8px;font-size:.9375rem;color:var(--quiet)}
+.command{display:flex;align-items:stretch;background:var(--night);color:#fff;border-radius:10px;margin:14px 0;overflow:hidden}
+.command code{flex:1;padding:16px 18px;font:400 .9375rem/1.5 ui-monospace,Consolas,Menlo,monospace;overflow-x:auto;white-space:pre}
+.command button{border:0;background:var(--dusk);color:#fff;padding:0 20px}
+.command button:hover{background:#30438a}
+.unix{border-top:1px solid var(--line);padding-top:30px}
+.unix p{max-width:70ch}
+.unix p+.command{margin-top:12px}.unix .command+p{margin-top:26px}
+.program code{font:.9375rem ui-monospace,Consolas,Menlo,monospace}
+[hidden]{display:none!important}
+
+.older{border-top:1px solid var(--line);padding-top:24px}
+.guide{background:#f2f4fb;padding:clamp(56px,8vw,96px) 0}
+.guide #steps{margin-top:20px}
+.part{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:12px 48px;padding:32px 0;border-top:1px solid #cdd4ea}
+.part h3{font-weight:500;font-size:1.25rem;line-height:1.35}
+.part p,.part li{max-width:66ch}
+.part p+ol,.part p+ul,.part ol+p{margin-top:14px}
+.part ol,.part ul{padding-left:1.5em}
+.part li+li{margin-top:10px}
+.part li::marker{color:var(--berry);font-weight:650}
+.part code{font:.9375em ui-monospace,Consolas,Menlo,monospace;background:#e0e5f5;border-radius:4px;padding:1px 5px}
+.know{padding:clamp(56px,8vw,88px) 0}
+.know dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 64px;margin-top:32px}
+.know dt{font-weight:650;margin-bottom:4px}
+.know dd{max-width:52ch}
+
+.talk{background:linear-gradient(var(--night),var(--deep));color:#fff;padding:clamp(56px,8vw,96px) 0 32px}
+.talk .cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px 72px}
+.talk .cols p{color:var(--star);margin-top:16px;max-width:40ch}
+form{display:grid;gap:18px}
+label{display:grid;gap:7px}
+input,textarea{font:inherit;color:#fff;background:#14204f;border:1px solid #5668ad;border-radius:8px;padding:12px 14px;width:100%}
+textarea{min-height:140px;resize:vertical}
+form .main-button{justify-self:start}
+form [role=status]{min-height:1.55em}
+.trap{position:absolute;left:-9999px}
+footer{margin-top:64px;padding-top:24px;border-top:1px solid #2c3c7c;color:var(--star);display:flex;flex-wrap:wrap;gap:10px 28px}
+@media(max-width:720px){
+ .in{width:calc(100% - 36px)}
+ .top{gap:12px}.top nav{gap:12px}.top .wide{display:none}.brand{font-size:.875rem}
+ .wave{width:960px;height:180px;margin-left:-215px}
+ .program,.part,.know dl,.talk .cols{grid-template-columns:minmax(0,1fr)}
+ .program{gap:18px}
+ .know dl{gap:24px}
+ .command{flex-direction:column}.command button{padding:12px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="sky">
+  <div class="in">
+    <div class="top">
+      <a class="brand" href="./">MP3 Standardizer</a>
+      <nav>
+        <a href="#guide" data-t="nav_guide">Guide</a>
+        <a class="wide" href="https://github.com/paurock/mp3-standardizer">GitHub</a>
+        <div class="pick" id="lang" role="group" aria-label="Language / Язык">
+          <button type="button" data-lang="en" aria-pressed="true" lang="en" aria-label="English">EN</button>
+          <button type="button" data-lang="ru" aria-pressed="false" lang="ru" aria-label="Русский">RU</button>
+        </div>
+      </nav>
+    </div>
+    <div class="hero">
+      <h1 data-t="h1">Tidy track names. Cues still in place.</h1>
+      <p class="lead" data-t="lead">The program renames your MP3 files to one standard, cleans up their tags and tells Mixxx where the files are now. Cues, playlists and ratings stay with the tracks.</p>
+      <a class="main-button" href="#download" data-t="download">Download</a>
+      <p data-t="free">Free, no ads, open source</p>
+    </div>
+  </div>
+  <svg class="wave" viewBox="0 0 1600 300" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><path class="s1" d="M66 107h0M54 180h0M39 72h0M43 148h0M56 108h0M17 174h0M104 156h0M107 77h0M134 226h0M92 198h0M78 211h0M37 194h0M17 167h0M84 126h0M140 132h0M201 129h0M126 146h0M103 6h0M169 86h0M224 221h0M195 31h0M225 197h0M175 276h0M188 69h0M116 137h0M237 265h0M293 147h0M230 60h0M76 171h0M163 170h0M350 99h0M152 156h0M363 208h0M265 69h0M274 147h0M308 54h0M229 139h0M180 59h0M232 108h0M311 183h0M189 216h0M279 98h0M440 131h0M365 229h0M397 168h0M286 164h0M289 188h0M453 141h0M301 53h0M348 54h0M292 111h0M362 115h0M386 151h0M417 122h0M368 63h0M357 103h0M374 117h0M378 37h0M391 98h0M371 110h0M429 153h0M441 203h0M416 141h0M349 217h0M469 227h0M443 33h0M401 83h0M446 152h0M455 147h0M419 81h0M356 100h0M464 107h0M465 136h0M502 170h0M438 87h0M479 105h0M505 39h0M488 124h0M445 172h0M430 149h0M458 120h0M484 90h0M451 137h0M395 246h0M488 137h0M564 173h0M519 115h0M469 133h0M536 236h0M515 162h0M554 178h0M522 139h0M505 111h0M511 186h0M426 153h0M505 152h0M511 112h0M494 198h0M552 190h0M544 121h0M503 146h0M545 98h0M483 170h0M513 224h0M566 192h0M585 134h0M525 157h0M527 179h0M543 133h0M566 99h0M534 134h0M531 112h0M572 177h0M560 248h0M554 177h0M548 135h0M575 137h0M566 170h0M614 78h0M606 127h0M554 98h0M597 147h0M588 220h0M590 179h0M613 170h0M603 157h0M597 184h0M580 192h0M610 139h0M615 170h0M602 218h0M599 199h0M602 117h0M642 181h0M618 156h0M631 188h0M651 170h0M610 209h0M614 109h0M610 104h0M620 136h0M629 171h0M605 154h0M644 107h0M655 109h0M643 132h0M636 167h0M666 115h0M661 121h0M665 120h0M650 142h0M647 131h0M652 167h0M650 173h0M648 190h0M664 194h0M653 184h0M657 101h0M654 122h0M660 123h0M669 171h0M654 190h0M665 213h0M676 91h0M679 103h0M672 165h0M682 172h0M683 105h0M680 128h0M695 133h0M689 158h0M684 169h0M702 178h0M701 80h0M705 94h0M704 200h0M700 202h0M715 63h0M712 77h0M711 225h0M714 242h0M719 60h0M726 72h0M723 232h0M730 236h0M743 54h0M740 66h0M739 230h0M737 238h0M748 33h0M748 49h0M751 55h0M749 244h0M747 253h0M747 262h0M763 58h0M763 72h0M762 230h0M762 242h0M774 46h0M774 58h0M774 242h0M774 253h0M786 58h0M786 70h0M786 231h0M786 242h0M798 58h0M798 70h0M798 230h0M798 242h0M810 35h0M810 46h0M810 58h0M810 242h0M810 254h0M810 265h0M822 58h0M822 70h0M822 230h0M822 242h0M834 58h0M834 70h0M834 230h0M834 242h0M846 58h0M846 70h0M846 230h0M846 242h0M858 58h0M858 70h0M858 230h0M858 242h0M870 35h0M870 46h0M870 58h0M870 242h0M870 254h0M870 265h0M882 58h0M882 70h0M882 230h0M882 242h0M894 70h0M894 81h0M894 219h0M894 230h0M906 46h0M906 58h0M906 242h0M906 254h0M918 58h0M918 70h0M918 230h0M918 242h0M930 35h0M930 46h0M930 58h0M930 242h0M930 254h0M930 265h0M942 58h0M942 70h0M942 230h0M942 242h0M954 58h0M954 70h0M954 230h0M954 242h0M966 46h0M966 58h0M966 242h0M966 254h0M978 70h0M978 81h0M978 219h0M978 230h0M990 46h0M990 58h0M990 242h0M990 254h0M1002 81h0M1002 92h0M1002 208h0M1002 219h0M1014 104h0M1014 196h0M1026 116h0M1026 184h0M1038 127h0M1038 173h0M1050 116h0M1050 184h0M1062 116h0M1062 184h0M1074 116h0M1074 184h0M1086 104h0M1086 196h0M1098 116h0M1098 184h0M1110 116h0M1110 184h0M1122 116h0M1122 184h0M1134 116h0M1134 184h0M1146 104h0M1146 196h0M1158 116h0M1158 184h0M1170 116h0M1170 184h0M1182 104h0M1182 196h0M1194 92h0M1194 104h0M1194 196h0M1194 208h0M1206 70h0M1206 81h0M1206 219h0M1206 230h0M1218 81h0M1218 92h0M1218 208h0M1218 219h0M1230 46h0M1230 58h0M1230 242h0M1230 254h0M1242 35h0M1242 46h0M1242 58h0M1242 242h0M1242 254h0M1242 265h0M1254 46h0M1254 58h0M1254 242h0M1254 254h0M1266 46h0M1266 58h0M1266 242h0M1266 254h0M1278 58h0M1278 70h0M1278 230h0M1278 242h0M1290 35h0M1290 46h0M1290 58h0M1290 242h0M1290 254h0M1290 265h0M1302 35h0M1302 46h0M1302 58h0M1302 242h0M1302 254h0M1302 265h0M1314 58h0M1314 70h0M1314 230h0M1314 242h0M1326 58h0M1326 70h0M1326 230h0M1326 242h0M1338 58h0M1338 70h0M1338 230h0M1338 242h0M1350 35h0M1350 46h0M1350 58h0M1350 242h0M1350 254h0M1350 265h0M1362 35h0M1362 46h0M1362 58h0M1362 242h0M1362 254h0M1362 265h0M1374 58h0M1374 70h0M1374 230h0M1374 242h0M1386 46h0M1386 58h0M1386 242h0M1386 254h0M1398 46h0M1398 58h0M1398 242h0M1398 254h0M1410 46h0M1410 58h0M1410 242h0M1410 254h0M1422 46h0M1422 58h0M1422 242h0M1422 254h0M1434 70h0M1434 81h0M1434 219h0M1434 230h0M1446 46h0M1446 58h0M1446 242h0M1446 254h0M1458 46h0M1458 58h0M1458 242h0M1458 254h0M1470 46h0M1470 58h0M1470 242h0M1470 254h0M1482 70h0M1482 81h0M1482 219h0M1482 230h0M1494 92h0M1494 104h0M1494 196h0M1494 208h0M1506 81h0M1506 92h0M1506 208h0M1506 219h0M1518 104h0M1518 196h0M1530 116h0M1530 184h0M1542 116h0M1542 184h0M1554 116h0M1554 184h0M1566 116h0M1566 184h0M1578 116h0M1578 184h0M1590 127h0M1590 173h0"/><path class="s2" d="M145 146h0M71 269h0M186 146h0M82 252h0M97 271h0M105 163h0M174 107h0M161 206h0M44 194h0M103 220h0M195 145h0M120 207h0M220 62h0M265 192h0M208 174h0M259 103h0M374 133h0M208 163h0M277 58h0M301 108h0M321 196h0M290 130h0M323 130h0M276 223h0M346 239h0M311 126h0M351 289h0M359 180h0M350 92h0M356 243h0M387 181h0M342 148h0M333 153h0M521 66h0M439 92h0M403 198h0M386 208h0M404 225h0M520 148h0M452 167h0M493 112h0M478 160h0M537 205h0M488 144h0M546 102h0M501 101h0M561 233h0M541 240h0M582 218h0M516 226h0M572 200h0M566 146h0M567 138h0M616 159h0M608 114h0M599 152h0M606 221h0M597 88h0M597 138h0M625 164h0M611 165h0M595 160h0M613 111h0M627 201h0M636 170h0M652 144h0M654 186h0M673 173h0M658 172h0M666 194h0M693 101h0M679 144h0M703 101h0M701 110h0M712 175h0M701 200h0M712 93h0M718 90h0M711 109h0M716 187h0M713 211h0M713 216h0M720 81h0M726 93h0M729 98h0M725 198h0M723 210h0M722 217h0M736 87h0M735 94h0M741 106h0M742 201h0M737 205h0M738 215h0M750 72h0M750 85h0M748 95h0M750 205h0M751 220h0M750 228h0M762 83h0M762 94h0M762 105h0M761 197h0M761 207h0M761 217h0M775 69h0M773 81h0M774 93h0M774 207h0M774 218h0M774 230h0M786 81h0M786 93h0M786 104h0M786 196h0M786 207h0M786 219h0M798 81h0M798 92h0M798 104h0M798 196h0M798 207h0M798 219h0M810 70h0M810 81h0M810 92h0M810 208h0M810 219h0M810 230h0M822 81h0M822 92h0M822 104h0M822 196h0M822 208h0M822 219h0M834 81h0M834 92h0M834 104h0M834 196h0M834 208h0M834 219h0M846 81h0M846 92h0M846 104h0M846 196h0M846 208h0M846 219h0M858 81h0M858 92h0M858 104h0M858 196h0M858 208h0M858 219h0M870 70h0M870 81h0M870 92h0M870 208h0M870 219h0M870 230h0M882 81h0M882 92h0M882 104h0M882 196h0M882 208h0M882 219h0M894 92h0M894 104h0M894 196h0M894 208h0M906 70h0M906 81h0M906 92h0M906 208h0M906 219h0M906 230h0M918 81h0M918 92h0M918 104h0M918 196h0M918 208h0M918 219h0M930 70h0M930 81h0M930 92h0M930 208h0M930 219h0M930 230h0M942 81h0M942 92h0M942 104h0M942 196h0M942 208h0M942 219h0M954 81h0M954 92h0M954 104h0M954 196h0M954 208h0M954 219h0M966 70h0M966 81h0M966 92h0M966 208h0M966 219h0M966 230h0M978 92h0M978 104h0M978 196h0M978 208h0M990 70h0M990 81h0M990 92h0M990 208h0M990 219h0M990 230h0M1002 104h0M1002 116h0M1002 184h0M1002 196h0M1014 116h0M1014 127h0M1014 173h0M1014 184h0M1026 127h0M1026 173h0M1038 138h0M1038 162h0M1050 127h0M1050 173h0M1062 127h0M1062 173h0M1074 127h0M1074 173h0M1086 116h0M1086 127h0M1086 173h0M1086 184h0M1098 127h0M1098 173h0M1110 127h0M1110 173h0M1122 127h0M1122 173h0M1134 127h0M1134 173h0M1146 116h0M1146 127h0M1146 173h0M1146 184h0M1158 127h0M1158 173h0M1170 127h0M1170 173h0M1182 116h0M1182 127h0M1182 173h0M1182 184h0M1194 116h0M1194 184h0M1206 92h0M1206 104h0M1206 196h0M1206 208h0M1218 104h0M1218 116h0M1218 184h0M1218 196h0M1230 70h0M1230 81h0M1230 92h0M1230 208h0M1230 219h0M1230 230h0M1242 70h0M1242 81h0M1242 92h0M1242 208h0M1242 219h0M1242 230h0M1254 70h0M1254 81h0M1254 92h0M1254 208h0M1254 219h0M1254 230h0M1266 70h0M1266 81h0M1266 92h0M1266 208h0M1266 219h0M1266 230h0M1278 81h0M1278 92h0M1278 104h0M1278 196h0M1278 208h0M1278 219h0M1290 70h0M1290 81h0M1290 92h0M1290 208h0M1290 219h0M1290 230h0M1302 70h0M1302 81h0M1302 92h0M1302 208h0M1302 219h0M1302 230h0M1314 81h0M1314 92h0M1314 104h0M1314 196h0M1314 208h0M1314 219h0M1326 81h0M1326 92h0M1326 104h0M1326 196h0M1326 208h0M1326 219h0M1338 81h0M1338 92h0M1338 104h0M1338 196h0M1338 208h0M1338 219h0M1350 70h0M1350 81h0M1350 92h0M1350 208h0M1350 219h0M1350 230h0M1362 70h0M1362 81h0M1362 92h0M1362 208h0M1362 219h0M1362 230h0M1374 81h0M1374 92h0M1374 104h0M1374 196h0M1374 208h0M1374 219h0M1386 70h0M1386 81h0M1386 92h0M1386 208h0M1386 219h0M1386 230h0M1398 70h0M1398 81h0M1398 92h0M1398 208h0M1398 219h0M1398 230h0M1410 70h0M1410 81h0M1410 92h0M1410 208h0M1410 219h0M1410 230h0M1422 70h0M1422 81h0M1422 92h0M1422 208h0M1422 219h0M1422 230h0M1434 92h0M1434 104h0M1434 196h0M1434 208h0M1446 70h0M1446 81h0M1446 92h0M1446 208h0M1446 219h0M1446 230h0M1458 70h0M1458 81h0M1458 92h0M1458 208h0M1458 219h0M1458 230h0M1470 70h0M1470 81h0M1470 92h0M1470 208h0M1470 219h0M1470 230h0M1482 92h0M1482 104h0M1482 196h0M1482 208h0M1494 116h0M1494 184h0M1506 104h0M1506 116h0M1506 184h0M1506 196h0M1518 116h0M1518 127h0M1518 173h0M1518 184h0M1530 127h0M1530 173h0M1542 127h0M1542 173h0M1554 127h0M1554 173h0M1566 127h0M1566 173h0M1578 127h0M1578 173h0M1590 138h0M1590 162h0"/><path class="s3" d="M12 125h0M97 178h0M121 156h0M174 102h0M51 100h0M115 76h0M229 231h0M218 143h0M170 108h0M219 140h0M280 115h0M224 241h0M314 175h0M233 221h0M197 49h0M307 173h0M337 28h0M377 169h0M304 103h0M275 149h0M244 269h0M306 113h0M301 96h0M278 241h0M433 201h0M411 148h0M391 183h0M378 138h0M439 187h0M444 48h0M468 186h0M461 203h0M542 138h0M486 209h0M543 187h0M545 177h0M573 183h0M547 130h0M570 99h0M594 93h0M593 139h0M561 214h0M598 144h0M611 126h0M606 125h0M622 105h0M586 186h0M620 109h0M604 111h0M593 129h0M622 122h0M629 172h0M621 201h0M639 126h0M635 168h0M634 143h0M665 139h0M657 131h0M667 127h0M680 149h0M685 130h0M664 145h0M675 173h0M685 183h0M687 94h0M698 151h0M691 187h0M695 210h0M686 219h0M701 114h0M704 132h0M702 163h0M698 174h0M704 170h0M715 116h0M713 125h0M715 140h0M709 148h0M715 162h0M710 173h0M718 182h0M724 110h0M726 130h0M731 140h0M727 154h0M727 163h0M727 175h0M724 177h0M736 118h0M737 130h0M738 135h0M738 154h0M736 164h0M740 177h0M739 187h0M751 106h0M753 116h0M750 129h0M748 138h0M747 152h0M751 158h0M750 173h0M747 185h0M749 194h0M762 117h0M762 127h0M763 139h0M762 150h0M762 162h0M763 170h0M762 184h0M774 104h0M773 116h0M774 127h0M774 138h0M774 151h0M774 161h0M773 173h0M774 184h0M774 196h0M786 116h0M786 127h0M786 139h0M786 150h0M786 162h0M786 173h0M786 184h0M798 115h0M798 127h0M798 138h0M798 150h0M798 162h0M798 173h0M798 184h0M810 104h0M810 116h0M810 127h0M810 138h0M810 150h0M810 162h0M810 173h0M810 184h0M810 196h0M822 116h0M822 127h0M822 138h0M822 150h0M822 162h0M822 173h0M822 184h0M834 116h0M834 127h0M834 138h0M834 150h0M834 162h0M834 173h0M834 184h0M846 116h0M846 127h0M846 138h0M846 150h0M846 162h0M846 173h0M846 184h0M858 116h0M858 127h0M858 138h0M858 150h0M858 162h0M858 173h0M858 184h0M870 104h0M870 116h0M870 127h0M870 138h0M870 150h0M870 162h0M870 173h0M870 184h0M870 196h0M882 116h0M882 127h0M882 138h0M882 150h0M882 162h0M882 173h0M882 184h0M894 116h0M894 127h0M894 138h0M894 150h0M894 162h0M894 173h0M894 184h0M906 104h0M906 116h0M906 127h0M906 138h0M906 150h0M906 162h0M906 173h0M906 184h0M906 196h0M918 116h0M918 127h0M918 138h0M918 150h0M918 162h0M918 173h0M918 184h0M930 104h0M930 116h0M930 127h0M930 138h0M930 150h0M930 162h0M930 173h0M930 184h0M930 196h0M942 116h0M942 127h0M942 138h0M942 150h0M942 162h0M942 173h0M942 184h0M954 116h0M954 127h0M954 138h0M954 150h0M954 162h0M954 173h0M954 184h0M966 104h0M966 116h0M966 127h0M966 138h0M966 150h0M966 162h0M966 173h0M966 184h0M966 196h0M978 116h0M978 127h0M978 138h0M978 150h0M978 162h0M978 173h0M978 184h0M990 104h0M990 116h0M990 127h0M990 138h0M990 150h0M990 162h0M990 173h0M990 184h0M990 196h0M1002 127h0M1002 138h0M1002 150h0M1002 162h0M1002 173h0M1014 138h0M1014 150h0M1014 162h0M1026 138h0M1026 150h0M1026 162h0M1038 150h0M1050 138h0M1050 150h0M1050 162h0M1062 138h0M1062 150h0M1062 162h0M1074 138h0M1074 150h0M1074 162h0M1086 138h0M1086 150h0M1086 162h0M1098 138h0M1098 150h0M1098 162h0M1110 138h0M1110 150h0M1110 162h0M1122 138h0M1122 150h0M1122 162h0M1134 138h0M1134 150h0M1134 162h0M1146 138h0M1146 150h0M1146 162h0M1158 138h0M1158 150h0M1158 162h0M1170 138h0M1170 150h0M1170 162h0M1182 138h0M1182 150h0M1182 162h0M1194 127h0M1194 138h0M1194 150h0M1194 162h0M1194 173h0M1206 116h0M1206 127h0M1206 138h0M1206 150h0M1206 162h0M1206 173h0M1206 184h0M1218 127h0M1218 138h0M1218 150h0M1218 162h0M1218 173h0M1230 104h0M1230 116h0M1230 127h0M1230 138h0M1230 150h0M1230 162h0M1230 173h0M1230 184h0M1230 196h0M1242 104h0M1242 116h0M1242 127h0M1242 138h0M1242 150h0M1242 162h0M1242 173h0M1242 184h0M1242 196h0M1254 104h0M1254 116h0M1254 127h0M1254 138h0M1254 150h0M1254 162h0M1254 173h0M1254 184h0M1254 196h0M1266 104h0M1266 116h0M1266 127h0M1266 138h0M1266 150h0M1266 162h0M1266 173h0M1266 184h0M1266 196h0M1278 116h0M1278 127h0M1278 138h0M1278 150h0M1278 162h0M1278 173h0M1278 184h0M1290 104h0M1290 116h0M1290 127h0M1290 138h0M1290 150h0M1290 162h0M1290 173h0M1290 184h0M1290 196h0M1302 104h0M1302 116h0M1302 127h0M1302 138h0M1302 150h0M1302 162h0M1302 173h0M1302 184h0M1302 196h0M1314 116h0M1314 127h0M1314 138h0M1314 150h0M1314 162h0M1314 173h0M1314 184h0M1326 116h0M1326 127h0M1326 138h0M1326 150h0M1326 162h0M1326 173h0M1326 184h0M1338 116h0M1338 127h0M1338 138h0M1338 150h0M1338 162h0M1338 173h0M1338 184h0M1350 104h0M1350 116h0M1350 127h0M1350 138h0M1350 150h0M1350 162h0M1350 173h0M1350 184h0M1350 196h0M1362 104h0M1362 116h0M1362 127h0M1362 138h0M1362 150h0M1362 162h0M1362 173h0M1362 184h0M1362 196h0M1374 116h0M1374 127h0M1374 138h0M1374 150h0M1374 162h0M1374 173h0M1374 184h0M1386 104h0M1386 116h0M1386 127h0M1386 138h0M1386 150h0M1386 162h0M1386 173h0M1386 184h0M1386 196h0M1398 104h0M1398 116h0M1398 127h0M1398 138h0M1398 150h0M1398 162h0M1398 173h0M1398 184h0M1398 196h0M1410 104h0M1410 116h0M1410 127h0M1410 138h0M1410 150h0M1410 162h0M1410 173h0M1410 184h0M1410 196h0M1422 104h0M1422 116h0M1422 127h0M1422 138h0M1422 150h0M1422 162h0M1422 173h0M1422 184h0M1422 196h0M1434 116h0M1434 127h0M1434 138h0M1434 150h0M1434 162h0M1434 173h0M1434 184h0M1446 104h0M1446 116h0M1446 127h0M1446 138h0M1446 150h0M1446 162h0M1446 173h0M1446 184h0M1446 196h0M1458 104h0M1458 116h0M1458 127h0M1458 138h0M1458 150h0M1458 162h0M1458 173h0M1458 184h0M1458 196h0M1470 104h0M1470 116h0M1470 127h0M1470 138h0M1470 150h0M1470 162h0M1470 173h0M1470 184h0M1470 196h0M1482 116h0M1482 127h0M1482 138h0M1482 150h0M1482 162h0M1482 173h0M1482 184h0M1494 127h0M1494 138h0M1494 150h0M1494 162h0M1494 173h0M1506 127h0M1506 138h0M1506 150h0M1506 162h0M1506 173h0M1518 138h0M1518 150h0M1518 162h0M1530 138h0M1530 150h0M1530 162h0M1542 138h0M1542 150h0M1542 162h0M1554 138h0M1554 150h0M1554 162h0M1566 138h0M1566 150h0M1566 162h0M1578 138h0M1578 150h0M1578 162h0M1590 150h0"/><path class="cue" d="M738 8v284M730 6h16l-8 12z"/><path class="cue" d="M1026 8v284M1018 6h16l-8 12z"/><path class="cue" d="M1230 8v284M1222 6h16l-8 12z"/><path class="cue" d="M1474 8v284M1466 6h16l-8 12z"/></svg>
+  <div class="in names"><span>07_artist_-_track_(www.best-mp3.example)_320.mp3</span><span>Artist - Track.mp3</span></div>
+</header>
+
+<main>
+<section class="get" id="download">
+  <div class="in">
+    <div class="get-head">
+      <h2 data-t="choose">Choose a program</h2>
+      <div class="pick" id="os" role="group" aria-label="System">
+        <button type="button" data-os="windows" aria-pressed="true">Windows</button>
+        <button type="button" data-os="unix" aria-pressed="false" data-t="unix">Linux and macOS</button>
+      </div>
+    </div>
+    <div class="unix" id="unix" hidden>
+      <p data-t="unix1">There are no ready-made files for these systems yet. You need Python 3.8 or newer; one command installs all three programs:</p>
+      <div class="command"><code id="pip">python3 -m pip install "git+https://github.com/paurock/mp3-standardizer"</code><button type="button" data-copy="pip" data-t="copy">Copy</button></div>
+      <p data-t="unix2">The windows also need Tkinter (on Ubuntu and Debian it is the package python3-tk). They are designed for Windows and look simpler here. Everything works from the command line too.</p>
+    </div>
+    <article class="program first" data-program="std">
+      <div><h3>MP3 Standardizer</h3>
+      <p data-t="std">Does everything in one go: cleans up names and tags, then updates the Mixxx database.</p>
+      <p class="for" data-t="std_for">For those who play with Mixxx</p></div>
+      <div><a class="main-button windows" href="https://github.com/paurock/mp3-standardizer/releases/latest/download/mp3std_gui.exe" data-t="download">Download</a>
+      <small class="windows"></small><p class="unix-only" hidden><span data-t="start">To start:</span> <code>mp3std gui</code></p></div>
+    </article>
+    <article class="program" data-program="renamer">
+      <div><h3>MP3 Renamer</h3>
+      <p data-t="ren">Only names and tags: “Artist - Title.mp3”, no ads and stray characters, with album, year, genre and cover.</p>
+      <p class="for" data-t="ren_for">For any music collection, Mixxx is not needed</p></div>
+      <div><a class="main-button windows" href="https://github.com/paurock/mp3-standardizer/releases" data-t="download">Download</a>
+      <small class="windows"></small><p class="unix-only" hidden><span data-t="start">To start:</span> <code>mp3rename gui</code></p></div>
+    </article>
+    <article class="program" data-program="doctor">
+      <div><h3>MP3 Doctor</h3>
+      <p data-t="doc">Compares the Mixxx database with the files and repairs it: finds moved and renamed tracks, removes duplicates left by a rescan.</p>
+      <p class="for" data-t="doc_for">For when Mixxx has lost your tracks</p></div>
+      <div><a class="main-button windows" href="https://github.com/paurock/mp3-standardizer/releases" data-t="download">Download</a>
+      <small class="windows"></small><p class="unix-only" hidden><span data-t="start">To start:</span> <code>mp3doctor gui</code></p></div>
+    </article>
+    <p class="older"><a href="https://github.com/paurock/mp3-standardizer/releases" data-t="older">Older versions</a></p>
+  </div>
+</section>
+
+<section class="guide" id="guide">
+  <div class="in">
+    <h2 data-t="guide">How to install and start</h2>
+    <div id="steps"><p><a href="https://github.com/paurock/mp3-standardizer/blob/main/docs/guide.en.md">Read the guide on GitHub</a></p></div>
+  </div>
+</section>
+
+<section class="know">
+  <div class="in">
+    <h2 data-t="know">Good to know</h2>
+    <dl>
+      <div><dt data-t="k3">The sound does not change</dt><dd data-t="k3d">Only the name, tags and cover do. The program checks this for every file.</dd></div>
+      <div><dt data-t="k4">Your music stays with you</dt><dd data-t="k4d">Files are not uploaded anywhere. To find the album and cover, the artist and title are sent to online music catalogs; this can be turned off.</dd></div>
+      <div><dt data-t="k5">If two files get the same name</dt><dd data-t="k5d">The program asks which one to keep. If you merge them, the other file is deleted for good.</dd></div>
+      <div><dt data-t="k6">English and Russian</dt><dd data-t="k6d">The language is switched in the window. Other languages can be added with one file.</dd></div>
+    </dl>
+  </div>
+</section>
+</main>
+
+<section class="talk" id="feedback">
+  <div class="in">
+    <div class="cols">
+      <div><h2 data-t="talk">Found a bug or have an idea?</h2>
+      <p data-t="talk_p">Tell us what you did and what happened. The version is in the window title.</p></div>
+      <form id="form">
+        <label><span data-t="msg">Message</span><textarea name="message" required maxlength="5000"></textarea></label>
+        <label id="mail"><span data-t="mail">Email, if you want a reply</span><input type="email" name="email" autocomplete="email"></label>
+        <label class="trap" aria-hidden="true">Leave empty<input type="checkbox" name="botcheck" tabindex="-1"></label>
+        <button class="main-button" id="send">Send</button>
+        <p role="status" id="status"></p>
+      </form>
+    </div>
+    <footer><span data-t="license">Open source, MIT license</span><a href="https://github.com/paurock/mp3-standardizer" data-t="source">Source code</a><span data-t="mixxx">An independent project, not affiliated with Mixxx</span></footer>
+  </div>
+</section>
+
+<script>
+// Web3Forms access key: messages go to the email it was created for. It is public by design.
+// While it is empty, the form opens a prefilled GitHub issue instead.
+const FORM_KEY = '';
+const REPO = 'paurock/mp3-standardizer';
+
+const RU = {
+ title:'MP3 Standardizer: порядок в MP3 для Mixxx',
+ h1:'Порядок в именах. Метки на месте.',
+ lead:'Программа приводит имена MP3-файлов к одному виду, чистит теги и сообщает Mixxx, где теперь лежат файлы. Метки, плейлисты и рейтинг остаются при треках.',
+ nav_guide:'Инструкция', download:'Скачать', free:'Бесплатно, без рекламы, с открытым кодом',
+ choose:'Выберите программу', unix:'Linux и macOS',
+ unix1:'Готовых файлов для этих систем пока нет. Нужен Python 3.8 или новее, одна команда установит все три программы:',
+ unix2:'Для окон также нужен Tkinter (в Ubuntu и Debian это пакет python3-tk). Окна рассчитаны на Windows и здесь выглядят проще. Всё работает и из командной строки.',
+ copy:'Копировать', start:'Запуск:',
+ std:'Делает всё за один проход: приводит в порядок имена и теги, затем обновляет базу Mixxx.', std_for:'Для тех, кто играет в Mixxx',
+ ren:'Только имена и теги: «Исполнитель - Название.mp3», без рекламы и лишних символов, с альбомом, годом, жанром и обложкой.', ren_for:'Для любой музыкальной коллекции, Mixxx не нужен',
+ doc:'Сверяет базу Mixxx с файлами и исправляет её: находит перенесённые и переименованные треки, убирает дубли после пересканирования.', doc_for:'Если Mixxx потерял ваши треки',
+ older:'Старые версии', guide:'Как установить и начать', know:'Полезно знать',
+ k3:'Звук не меняется', k3d:'Меняются только имя, теги и обложка. Программа проверяет это у каждого файла.',
+ k4:'Музыка остаётся у вас', k4d:'Файлы никуда не загружаются. Чтобы найти альбом и обложку, в музыкальные каталоги отправляются исполнитель и название; это можно отключить.',
+ k5:'Если два файла получают одно имя', k5d:'Программа спросит, какой оставить. При слиянии второй файл удаляется навсегда.',
+ k6:'Русский и английский', k6d:'Язык переключается в окне. Другие языки добавляются одним файлом.',
+ talk:'Нашли ошибку или есть идея?', talk_p:'Напишите, что вы делали и что произошло. Версия указана в заголовке окна.',
+ msg:'Сообщение', mail:'Почта, если нужен ответ',
+ license:'Открытый код, лицензия MIT', source:'Исходный код', mixxx:'Независимый проект, не связан с Mixxx',
+ copied:'Скопировано', version:'Версия', mb:'МБ', send:'Отправить', github:'Продолжить на GitHub',
+ github_hint:'Откроется GitHub с вашим текстом: там нужен аккаунт, а сообщение увидят все.',
+ sending:'Отправляем…', sent:'Сообщение отправлено.', failed:'Не удалось отправить. Проверьте интернет и попробуйте ещё раз: текст сохранён.'};
+const EN = {title:document.title, copied:'Copied', version:'Version', mb:'MB', send:'Send', github:'Continue on GitHub',
+ github_hint:'GitHub opens with your text. You need an account there, and the message is public.',
+ sending:'Sending…', sent:'The message is sent.', failed:'The message was not sent. Check the connection and try again: the text is still here.'};
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+$$('[data-t]').forEach(e => EN[e.dataset.t] = e.textContent);
+
+const store = {get(k){try{return localStorage.getItem(k)}catch{return null}}, set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+const press = (group, key, value) => $$(group+' button').forEach(b => b.setAttribute('aria-pressed', b.dataset[key] === value));
+let T = EN, files = {std:{}, renamer:{}, doctor:{}}, status = '';
+
+function draw(){
+  $$('[data-program]').forEach(p => {
+    const f = files[p.dataset.program];
+    if (f.url) p.querySelector('a.windows').href = f.url;
+    p.querySelector('small').textContent = f.v ? T.version+' '+f.v+', '+Math.round(f.size/1048576)+' '+T.mb : '';
+  });
+  $('#pip').textContent = 'python3 -m pip install "git+https://github.com/'+REPO+(files.std.v ? '@v'+files.std.v : '')+'"';
+  $('#send').textContent = FORM_KEY ? T.send : T.github;
+  $('#mail').hidden = !FORM_KEY;
+  $('#status').textContent = status ? T[status] : FORM_KEY ? '' : T.github_hint;
+}
+function setLang(code, save){
+  T = code === 'ru' ? RU : EN;
+  document.documentElement.lang = code; document.title = T.title;
+  $$('[data-t]').forEach(e => e.textContent = T[e.dataset.t]);
+  loadGuide(code);
+  press('#lang','lang',code); if (save) store.set('lang', code); draw();
+}
+// The guide is docs/guide.<language>.md: the same file that GitHub shows.
+const inline = s => s.replace(/[&<>"]/g, c => '&#'+c.charCodeAt()+';').replace(/`([^`]+)`/g,'<code>$1</code>')
+  .replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\[([^\]]+)\]\((https:[^)\s]+)\)/g,'<a href="$2">$1</a>');
+async function loadGuide(code){
+  try {
+    const r = await fetch('guide.'+code+'.md'); if (!r.ok) throw 0;
+    const text = await r.text(); if (document.documentElement.lang !== code) return;
+    $('#steps').innerHTML = text.split(/^## /m).slice(1).map(part => {
+      const [title, ...lines] = part.trim().split('\n'); let list = '', body = '';
+      for (const line of [...lines, '']) {
+        const m = /^(\d+\.|-) (.*)/.exec(line), kind = m ? (m[1] === '-' ? 'ul' : 'ol') : '';
+        if (kind !== list) body += (list ? '</'+list+'>' : '') + (kind ? '<'+kind+'>' : '');
+        list = kind;
+        body += m ? '<li>'+inline(m[2])+'</li>' : line ? '<p>'+inline(line)+'</p>' : '';
+      }
+      return '<div class="part"><h3>'+inline(title)+'</h3><div>'+body+'</div></div>';
+    }).join('');
+  } catch {
+    const a = $('#steps a'); if (a) a.href = 'https://github.com/'+REPO+'/blob/main/docs/guide.'+code+'.md';
+  }
+}
+function setOs(os){
+  press('#os','os',os);
+  $('#unix').hidden = os === 'windows';
+  $$('.windows').forEach(e => e.hidden = os !== 'windows');
+  $$('.unix-only').forEach(e => e.hidden = os === 'windows');
+}
+$('#lang').onclick = e => e.target.dataset.lang && setLang(e.target.dataset.lang, true);
+$('#os').onclick = e => e.target.dataset.os && setOs(e.target.dataset.os);
+const asked = new URLSearchParams(location.search).get('lang') || store.get('lang') || navigator.language.slice(0,2);
+setLang(['ru','uk','be','kk'].includes(asked) ? 'ru' : 'en');
+setOs(/Linux|Mac/.test(navigator.platform) && !/Android|iPhone|iPad/.test(navigator.userAgent) ? 'unix' : 'windows');
+
+$$('[data-copy]').forEach(b => b.onclick = async () => {
+  try { await navigator.clipboard.writeText($('#'+b.dataset.copy).textContent); b.textContent = T.copied; setTimeout(() => b.textContent = T.copy, 2000); }
+  catch { getSelection().selectAllChildren($('#'+b.dataset.copy)); }
+});
+
+// The links always lead to the newest version: GitHub is asked at each visit. Without an
+// answer they lead to the list of releases, never to an old file.
+fetch('https://api.github.com/repos/'+REPO+'/releases?per_page=30').then(r => r.ok ? r.json() : []).then(list => {
+  for (const [key, tag, asset] of [['std',/^v(\d.*)/,'mp3std_gui.exe'],['renamer',/^renamer-v(\d.*)/,'mp3renamer_gui.exe'],['doctor',/^doctor-v(\d.*)/,'mp3doctor_gui.exe']])
+    for (const r of list) {
+      const m = tag.exec(r.tag_name), a = m && !r.draft && !r.prerelease && r.assets.find(a => a.name === asset);
+      if (a) { files[key] = {v:m[1], url:a.browser_download_url, size:a.size}; break; }
+    }
+  draw();
+}).catch(() => {});
+
+$('#form').onsubmit = async e => {
+  e.preventDefault();
+  const form = e.target, text = form.message.value.trim();
+  if (!text || form.botcheck.checked) return;
+  if (!FORM_KEY) {
+    open('https://github.com/'+REPO+'/issues/new?'+new URLSearchParams({title:text.split('\n')[0].slice(0,80), body:text}), '_blank', 'noopener');
+    return;
+  }
+  $('#send').disabled = true; status = 'sending'; draw();
+  try {
+    const data = {access_key:FORM_KEY, subject:'MP3 Standardizer: feedback', from_name:'MP3 Standardizer site', message:text};
+    if (form.email.value) data.email = form.email.value;
+    const r = await fetch('https://api.web3forms.com/submit', {method:'POST', headers:{'Content-Type':'application/json', Accept:'application/json'}, body:JSON.stringify(data)});
+    if (!r.ok) throw 0;
+    form.reset(); status = 'sent';
+  } catch { status = 'failed'; }
+  $('#send').disabled = false; draw();
+};
+</script>
+</body>
+</html>
