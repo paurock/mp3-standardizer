@@ -337,15 +337,20 @@ class UpdaterCliTests(unittest.TestCase):
                 def __init__(self):
                     super().__init__(path=lock_path)
 
-            with mock.patch.object(su, 'UpdateLock', _L):
+            with mock.patch.object(su, 'UpdateLock', _L), \
+                 mock.patch.object(su.paths, 'app_data_dir', return_value=d):
                 code = su.run_updater_cli(['--target', target, '--new', new, '--no-relaunch'])
             self.assertEqual(code, 1)
             self.assertEqual(open(target, 'rb').read(), b'old')
 
     def test_run_updater_cli_rejects_missing_target(self):
         with tempfile.TemporaryDirectory() as d:
-            code = su.run_updater_cli(['--target', 'does_not_exist.exe', '--new', 'new.exe', '--sha256', 'ab' * 32])
+            # Изолируем папку данных: отказ пишется в update_log.txt,
+            # тест не должен трогать реальные данные приложения.
+            with mock.patch.object(su.paths, 'app_data_dir', return_value=d):
+                code = su.run_updater_cli(['--target', 'does_not_exist.exe', '--new', 'new.exe', '--sha256', 'ab' * 32])
             self.assertEqual(code, 1)
+            self.assertFalse(os.path.exists(os.path.join(d, 'update.lock')))
 
     def test_run_updater_cli_help_with_cp1252_stdout(self):
         # Windowed-сборка + перенаправленный вывод: stdout в cp1252 не умеет
