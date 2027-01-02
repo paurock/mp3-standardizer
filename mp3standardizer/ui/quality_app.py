@@ -88,6 +88,8 @@ class QualityPanel(ttk.Frame):
         self.export_button = ttk.Button(bottom, text=tr('Save as a web page…'), style='Accent.TButton',
                                         command=self.export, state='disabled')
         self.export_button.pack(side='left')
+        self.json_button = ttk.Button(bottom, text=tr('Save as JSON…'), command=self.export_json, state='disabled')
+        self.json_button.pack(side='left', padx=8)
         if self.result:
             self.show_result()
         self.poll()
@@ -139,13 +141,15 @@ class QualityPanel(ttk.Frame):
         self.selector.set_enabled(not busy)
         if busy:
             self.export_button.configure(state='disabled')
+            self.json_button.configure(state='disabled')
 
     def show_result(self):
         for track in self.result['tracks']:
             self.table.insert('', 'end', values=(quality.quality_text(track), track['artist'], track['title'],
                                                  quality.length_text(track['duration']), track['path']))
         self.status.set(quality.summary(self.result))
-        self.export_button.configure(state='normal' if self.result['tracks'] else 'disabled')
+        for button in (self.export_button, self.json_button):
+            button.configure(state='normal' if self.result['tracks'] else 'disabled')
 
     def poll(self):
         if not self.winfo_exists():
@@ -169,17 +173,30 @@ class QualityPanel(ttk.Frame):
             pass
         self.after(100, self.poll)
 
-    def export(self):
+    def save(self, extension, kind, write):
+        """Ask for the file and write it. Returns the path, or '' if it was not saved."""
         title = tr('Tracks to replace')
         path = filedialog.asksaveasfilename(
-            parent=self, title=title, initialdir=paths.desktop_dir(), initialfile=title + '.html',
-            defaultextension='.html', filetypes=[(tr('Web page'), '*.html')])
+            parent=self, title=title, initialdir=paths.desktop_dir(), initialfile=title + extension,
+            defaultextension=extension, filetypes=[(kind, '*' + extension)])
         if not path:
-            return
+            return ''
         try:
-            quality.save_web_page(self.result, path)
+            write(self.result, path)
         except OSError as ex:
             messagebox.showerror(title, tr('Could not save the file: {error}', error=ex), parent=self)
+            return ''
+        return path
+
+    def export_json(self):
+        path = self.save('.json', 'JSON', quality.save_json)
+        if path:
+            messagebox.showinfo(tr('Tracks to replace'), tr('The file is saved:\n{path}', path=path), parent=self)
+
+    def export(self):
+        title = tr('Tracks to replace')
+        path = self.save('.html', tr('Web page'), quality.save_web_page)
+        if not path:
             return
         if messagebox.askyesno(title, tr('The web page is saved:\n{path}', path=path) + '\n\n' + tr('Open it now?'),
                                parent=self):

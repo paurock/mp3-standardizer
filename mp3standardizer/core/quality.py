@@ -265,6 +265,14 @@ def save_web_page(result, path):
     fs.write_file_atomic(path, web_page(result).encode('utf-8', 'replace'), fs.temp_path_beside(path))
 
 
+def save_json(result, path):
+    """The list for other programs: [{"artist", "title", "file", "path"}]."""
+    rows = [{'artist': t['artist'], 'title': t['title'], 'file': os.path.basename(t['path']), 'path': t['path']}
+            for t in result['tracks']]
+    text = json.dumps(rows, ensure_ascii=False, indent=2) + '\n'
+    fs.write_file_atomic(path, text.encode('utf-8', 'replace'), fs.temp_path_beside(path))
+
+
 _PAGE = '''<!DOCTYPE html>
 <html lang="{{LANG}}">
 <head>
