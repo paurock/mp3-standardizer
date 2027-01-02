@@ -104,6 +104,13 @@ class QualityTests(test_heal.LibraryCase):
         self.assertEqual(data['rows'][0]['a'], '</script><b>')
         self.assertEqual([r['q'] for r in data['rows']], ['128', '192'])
 
+    def test_json(self):
+        path = os.path.join(self.dir, 'list.json')
+        quality.save_json(quality.scan([self.music], 192), path)
+        with open(path, encoding='utf-8') as f:
+            self.assertEqual(json.load(f), [{'artist': 'Artist', 'title': 'Song one', 'duration': '0:10', 'file': 'one.mp3',
+                                             'path': os.path.join(self.music, 'one.mp3')}])
+
     def test_command_line(self):
         page = os.path.join(self.dir, 'list.html')
         out = subprocess.run([sys.executable, '-m', 'mp3standardizer.quality', 'scan', self.root, '--json',
@@ -121,7 +128,7 @@ class QualityTests(test_heal.LibraryCase):
             self.skipTest(f'no display: {ex}')
         from mp3standardizer.ui import quality_app
         self.addCleanup(product.activate, product.STANDARDIZER)
-        page = os.path.join(self.dir, 'list.html')
+        page, saved = os.path.join(self.dir, 'list.html'), os.path.join(self.dir, 'list.json')
         real, seen = tk.Tk, []
 
         def make_root():
@@ -141,6 +148,7 @@ class QualityTests(test_heal.LibraryCase):
                 elif len(seen) == 1:
                     seen.append(len(panel.table.get_children()))
                     panel.export_button.invoke()
+                    panel.json_button.invoke()
                     panel.selector.on_change()      # the list stays after the language is changed
                 else:
                     seen.append(len(panel.table.get_children()))
@@ -148,10 +156,12 @@ class QualityTests(test_heal.LibraryCase):
             root.after(300, step)
             return root
         with mock.patch.object(tk, 'Tk', make_root), \
-                mock.patch.object(quality_app.filedialog, 'asksaveasfilename', return_value=page), \
+                mock.patch.object(quality_app.filedialog, 'asksaveasfilename', side_effect=[page, saved]), \
+                mock.patch.object(quality_app.messagebox, 'showinfo'), \
                 mock.patch.object(quality_app.messagebox, 'askyesno', return_value=False):
             quality_app.run_gui()
         self.assertEqual(seen, ['started', 2, 2])
+        self.assertTrue(os.path.isfile(saved))
         self.assertTrue(os.path.isfile(page))
 
 

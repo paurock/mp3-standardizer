@@ -2,6 +2,16 @@
 
 All notable changes. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.4.2] - 2027-01-02
+
+### Added
+
+- MP3 Quality Checker saves the list as JSON too: artist, title, length, file name and path. The button is next to **Save as a web page…**.
+
+### Fixed
+
+- MP3 Quality Checker rounds the length of a track to the nearest second instead of dropping the fraction.
+
 ## [1.4.1] - 2027-01-02
 
 ### Changed

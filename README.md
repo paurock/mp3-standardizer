@@ -21,7 +21,7 @@ Each program is installed and updated on its own; none needs the others. All hav
 
 Mixxx DB Doctor works with the log of MP3 Standardizer and also reads the log of MP3 Renamer, so **MP3 Renamer and then Mixxx DB Doctor** gives the same result as MP3 Standardizer.
 
-Current version: **1.4.1**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
+Current version: **1.4.2**. Interface languages: English and Russian; [more can be added](#languages) without changing the code.
 
 ---
 
@@ -73,7 +73,7 @@ What it repairs is described in [Healing](#healing).
 
 1. Choose the whole Mixxx library or a folder, and the bitrate: 320 kbit/s by default.
 2. Click **Find**. The list shows every track below it, the worst first. `~245 VBR` is the average of a variable bitrate. It is compared by quality: about 245 counts as 320, 225 as 256, 190 as 192.
-3. Click **Save as a web page…** and open the page. Choose where to search at the top and click a track.
+3. Click **Save as a web page…** and open the page. Choose where to search at the top and click a track. **Save as JSON…** saves the same list for other programs: artist, title, length, file name and path.
 
 ```shell
 mp3quality scan
