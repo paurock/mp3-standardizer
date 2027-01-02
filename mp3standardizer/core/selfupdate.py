@@ -776,9 +776,11 @@ def run_updater_cli(argv=None):
     # не-UTF-8 кодировкой — argparse и print не должны из-за этого падать.
     sys.stdout = _safe_std_stream(sys.stdout)
     sys.stderr = _safe_std_stream(sys.stderr)
+    from .. import __version__
     ap = argparse.ArgumentParser(
         prog='mp3std_updater',
         description='MP3 Standardizer updater: заменяет EXE приложения после его закрытия.')
+    ap.add_argument('--version', action='version', version=f'mp3std_updater {__version__}')
     ap.add_argument('--target', required=True, help='заменяемый EXE приложения')
     ap.add_argument('--new', required=True, help='новый EXE (уже скачан и проверен)')
     ap.add_argument('--backup-dir', default='', help='папка для бэкапа старой версии')
