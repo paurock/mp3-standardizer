@@ -21,6 +21,33 @@ from .cyrillic import fix_text
 LIMITS = (320, 256, 192, 128)
 HEAD = 128 * 1024
 TOLERANCE = 0.98     # the average of a 320 kbit/s file may come out a little lower
+# Average of a variable bitrate -> constant bitrate of the same quality (LAME -V6, -V2, -V1, -V0)
+SAME_QUALITY = ((0, 0), (115, 128), (190, 192), (225, 256), (245, 320))
+
+
+def constant_equivalent(average, variable, level=None):
+    """Constant bitrate of the same quality, for comparing with a limit.
+
+    `level` is the -V setting in the file. The average depends on the music, so a quiet
+    -V0 track may have 220 kbit/s and still be as good as 320.
+    """
+    average /= TOLERANCE
+    if not variable:
+        return average
+    equal = {0: 320, 1: 256, 2: 192}.get(level, 0)
+    for (low, low_equal), (high, high_equal) in zip(SAME_QUALITY, SAME_QUALITY[1:]):
+        if average <= high:
+            return max(equal, low_equal + (average - low) * (high_equal - low_equal) / (high - low))
+    return max(equal, 320, average)
+
+
+def _lame_level(data, xing):
+    """The -V setting LAME has written after the Xing header, or None."""
+    flags, at = data[xing + 7], xing + 8
+    at += 4 * (flags & 1) + 4 * (flags >> 1 & 1) + 100 * (flags >> 2 & 1)
+    if not flags & 8 or data[at + 4:at + 8] != b'LAME' or data[at + 13:at + 14] == b'' or data[at + 13] & 15 not in (3, 4, 5):
+        return None
+    return (100 - _number(data, at)) // 10
 
 
 def _frame(data, at):
@@ -48,15 +75,16 @@ def _number(data, at):
 
 
 def _measure(path, start, size, data):
-    """(average kbit/s, seconds, variable?)"""
+    """(average kbit/s, seconds, variable?, -V setting or None)"""
     at = _first_frame(data)
     if at < 0:
         raise ValueError(tr('no MP3 audio inside'))
     kbps, rate, samples, xing = _frame(data, at)
     sound = size - start - at
-    frames, variable = 0, False
+    frames, variable, level = 0, False, None
     if data[xing:xing + 4] in (b'Xing', b'Info') and data[xing + 7] & 1:
         frames, variable = _number(data, xing + 8), data[xing:xing + 4] == b'Xing'
+        level = _lame_level(data, xing) if variable else None
     elif data[at + 36:at + 40] == b'VBRI':
         frames, variable = _number(data, at + 50), True
     if frames:
@@ -66,7 +94,7 @@ def _measure(path, start, size, data):
             if not variable:    # "Info" is a file with one bitrate: the second frame tells which
                 second = at + _frame_length(data, at)
                 average = _frame(data, second)[0] if _frame_length(data, second) else average
-            return average, seconds, variable
+            return average, seconds, variable, level
     else:
         seen, position = set(), at
         while True:
@@ -76,7 +104,7 @@ def _measure(path, start, size, data):
             seen.add(_frame(data, position)[0])
             position += length
         if len(seen) == 1:
-            return kbps, sound * 8 / 1000 / kbps, False
+            return kbps, sound * 8 / 1000 / kbps, False, None
     # no usable header and different frames: count them all
     with open(path, 'rb') as f:
         f.seek(start)
@@ -84,11 +112,11 @@ def _measure(path, start, size, data):
     seconds = sd.mpeg_duration(sound)
     if not seconds:
         raise ValueError(tr('no MP3 audio inside'))
-    return len(sound) * 8 / 1000 / seconds, seconds, True
+    return len(sound) * 8 / 1000 / seconds, seconds, True, None
 
 
 def probe(path):
-    """{'bitrate', 'duration', 'vbr', 'artist', 'title'} of an MP3 file."""
+    """{'bitrate', 'duration', 'vbr', 'equivalent', 'artist', 'title'} of an MP3 file."""
     size = os.path.getsize(path)
     with open(path, 'rb') as f:
         head = f.read(10)
@@ -98,7 +126,7 @@ def probe(path):
         f.seek(0)
         tag = f.read(start)
         data = f.read(HEAD)
-    bitrate, seconds, variable = _measure(path, start, size, data)
+    bitrate, seconds, variable, level = _measure(path, start, size, data)
     texts = {'TPE1': '', 'TIT2': ''}
     try:
         for frame in sd.parse_id3(tag)[2]:
@@ -107,6 +135,7 @@ def probe(path):
     except Exception:
         pass  # a broken tag: the file name is used
     return {'bitrate': round(bitrate), 'duration': seconds, 'vbr': variable,
+            'equivalent': round(constant_equivalent(bitrate, variable, level)),
             'artist': texts['TPE1'], 'title': texts['TIT2']}
 
 
@@ -174,13 +203,13 @@ def scan(folders=(), limit=320, db_path=None, progress=None, should_stop=None):
         except Exception as ex:
             result['errors'].append(f'{path}: {ex}')
         else:
-            if info['bitrate'] < limit * TOLERANCE:
+            if info['equivalent'] < limit:
                 info['artist'], info['title'] = _names(artist or info['artist'], title or info['title'], path)
                 result['tracks'].append(dict(info, path=path))
         result['checked'] = number
         if progress:
             progress(number, len(files))
-    result['tracks'].sort(key=lambda t: (t['bitrate'], t['artist'].lower(), t['title'].lower()))
+    result['tracks'].sort(key=lambda t: (t['equivalent'], t['artist'].lower(), t['title'].lower()))
     return result
 
 
@@ -208,7 +237,7 @@ def summary(result):
 def web_page(result):
     """The list as one HTML file that works without the program and the internet."""
     data = {
-        'rows': [{'q': quality_text(t), 'k': t['bitrate'], 'a': t['artist'], 't': t['title'],
+        'rows': [{'q': quality_text(t), 'k': t['equivalent'], 'a': t['artist'], 't': t['title'],
                   'l': length_text(t['duration']), 'p': t['path']} for t in result['tracks']],
         'limit': result['limit'],
         'text': {

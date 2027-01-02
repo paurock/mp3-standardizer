@@ -36,7 +36,7 @@ def cmd_scan(args):
         print_json(result)
         return EXIT_OK
     for track in result['tracks']:
-        print(f"{quality.quality_text(track):>9}  {track['artist']} - {track['title']}  ({track['path']})")
+        print(f"{quality.quality_text(track):>9}  {' - '.join(filter(None, (track['artist'], track['title'])))}  ({track['path']})")
     print(quality.summary(result))
     for line in result['errors']:
         print('  ' + line)

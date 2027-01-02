@@ -72,7 +72,7 @@ What it repairs is described in [Healing](#healing).
 ## MP3 Quality Checker
 
 1. Choose the whole Mixxx library or a folder, and the bitrate: 320 kbit/s by default.
-2. Click **Find**. The list shows every track below it, the worst first. `~245 VBR` is the average of a variable bitrate.
+2. Click **Find**. The list shows every track below it, the worst first. `~245 VBR` is the average of a variable bitrate. It is compared by quality: about 245 counts as 320, 225 as 256, 190 as 192.
 3. Click **Save as a web page…** and open the page. Choose where to search at the top and click a track.
 
 ```shell
