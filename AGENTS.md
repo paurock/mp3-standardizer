@@ -8,6 +8,10 @@ How agents and developers install and use the command line without a window. It 
 
 ## Installation
 
+On Windows without Python, download `mp3std_cli.exe`, `mp3renamer_cli.exe` (the `mp3rename` command) or `mp3doctor_cli.exe` (the `mp3doctor` command) from [Releases](https://github.com/paurock/mp3-standardizer/releases).
+
+With Python 3.8+: `python -m pip install "git+https://github.com/paurock/mp3-standardizer"`, or from a copy of the repository:
+
 ```shell
 python -m pip install -e .
 mp3std --version
@@ -18,6 +22,14 @@ mp3doctor --version
 Without installation: `python -m mp3standardizer ...`, `python -m mp3standardizer.doctor ...` and `python -m mp3standardizer.renamer ...`.
 
 Use `--lang en` (or `MP3STANDARDIZER_LANG=en`) for stable English output.
+
+## Working for a user
+
+1. Ask the user to close Mixxx and to copy `mixxxdb.sqlite`. The programs make no copies.
+2. Show the changes first and wait for consent: `mp3std standardize PATH --preview --json`, `mp3doctor check --json`.
+3. Then apply them: `mp3std run PATH --yes --json` (names and the Mixxx database) or `mp3rename standardize PATH --json` (names only).
+4. Do not add `--prefer-*` options by yourself: with them one of two files with the same name is deleted for good.
+5. Check the exit code and show the user what needs review.
 
 ## Commands
 
