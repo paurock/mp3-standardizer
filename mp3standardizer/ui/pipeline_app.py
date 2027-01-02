@@ -12,6 +12,7 @@ import traceback
 import tkinter as tk
 from tkinter import ttk, messagebox
 
+from .. import __version__
 from ..core import mixxx as mx
 from ..core import updater as up
 from ..core.pipeline import (collect_folder_mp3s, collect_selected_mp3s, common_folder,
@@ -45,7 +46,7 @@ class PipelineApp:
         self.details_visible = False
         self._tick = 0
 
-        self.root.title('Стандартизация MP3 и обновление Mixxx — по шагам')
+        self.root.title(f'Стандартизация MP3 и обновление Mixxx — по шагам · v{__version__}')
         self.root.geometry('1020x680')
         self.root.minsize(840, 600)
         self.root.columnconfigure(0, weight=1)
