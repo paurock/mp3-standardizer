@@ -18,6 +18,7 @@ class WindowsVersionInfoTests(unittest.TestCase):
     def test_version_resource_contains_package_version_and_fields(self):
         text = version_info_text('CLI description', 'mp3std_cli', 'mp3std_cli.exe')
         self.assertIn(repr(__version__), text)
+        compile(text, '<generated-version-info>', 'exec')
         for field in ('CompanyName', 'FileDescription', 'FileVersion', 'InternalName',
                       'OriginalFilename', 'ProductName', 'ProductVersion', 'LegalCopyright'):
             self.assertIn(field, text)
