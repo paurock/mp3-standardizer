@@ -132,7 +132,7 @@ class PipelineApp:
             opts, style='Muted.TLabel', wraplength=900, justify='left',
             text='Нумерация идёт по выбранным трекам в порядке времени добавления файла. '
                  'Звук не изменяется — только имя, теги и обложка.').grid(
-            row=2, column=0, columnspan=2, sticky='w', pady=(8, 0))
+            row=3, column=0, columnspan=2, sticky='w', pady=(8, 0))
 
     def _build_step2(self):
         f = self._make_step_frame()
