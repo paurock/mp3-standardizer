@@ -12,6 +12,7 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://paurock.github.io/mp3-standardizer/">
 <meta property="og:description" content="Free useful programs for DJs, open source. Clean up MP3 names and tags, keep the cues, playlists and ratings in Mixxx, repair its database.">
+<meta name="keywords" content="free DJ software, useful programs for DJs, DJ tools, Mixxx, MP3 renamer, bulk rename MP3, MP3 tag cleaner, ID3 tag editor, DJ library organizer, Mixxx library repair, keep cue points, бесплатные программы для диджеев, полезные программы для диджея, софт для диджеев, программа для DJ, переименовать MP3, массовое переименование MP3, редактор тегов MP3, порядок в музыкальной библиотеке, библиотека Mixxx, метки Mixxx">
 <meta name="theme-color" content="#0b1437">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1437'/%3E%3Cpath d='M7 13v6M12 9v14M20 7v18M25 12v8' stroke='%23fff' stroke-width='2.6' stroke-linecap='round'/%3E%3Cpath d='M16 5v22' stroke='%23e0266b' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preload" href="fonts/unbounded-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -118,6 +119,7 @@ footer{margin-top:64px;padding-top:24px;border-top:1px solid #2c3c7c;color:var(-
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "SoftwareApplication", "name": "MP3 Standardizer", "description": "Renames MP3 files, cleans up tags and updates the Mixxx database, keeping cues and playlists.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows, Linux, macOS", "url": "https://paurock.github.io/mp3-standardizer/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@type": "SoftwareApplication", "name": "MP3 Renamer", "description": "Renames MP3 files in bulk and cleans up their tags.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows, Linux, macOS", "url": "https://paurock.github.io/mp3-standardizer/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}, {"@type": "SoftwareApplication", "name": "MP3 Doctor", "description": "Checks and repairs the Mixxx database after files were moved or renamed.", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows, Linux, macOS", "url": "https://paurock.github.io/mp3-standardizer/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}]}</script>
 </head>
 <body>
 <header class="sky">
@@ -193,12 +195,16 @@ footer{margin-top:64px;padding-top:24px;border-top:1px solid #2c3c7c;color:var(-
 
 <section class="know">
   <div class="in">
-    <h2 data-t="know">Good to know</h2>
+    <h2 data-t="know">Questions and answers</h2>
     <dl>
-      <div><dt data-t="k3">The sound does not change</dt><dd data-t="k3d">Only the name, tags and cover do. The program checks this for every file.</dd></div>
-      <div><dt data-t="k4">Your music stays with you</dt><dd data-t="k4d">Files are not uploaded anywhere. To find the album and cover, the artist and title are sent to online music catalogs; this can be turned off.</dd></div>
-      <div><dt data-t="k5">If two files get the same name</dt><dd data-t="k5d">The program asks which one to keep. If you merge them, the other file is deleted for good.</dd></div>
-      <div><dt data-t="k6">English and Russian</dt><dd data-t="k6d">The language is switched in the window. Other languages can be added with one file.</dd></div>
+      <div><dt data-t="q1">How do I rename many MP3 files at once?</dt><dd data-t="q1d">Choose a folder in MP3 Renamer and click one button. All files get names like “Artist - Title.mp3”, and the tags are filled in.</dd></div>
+      <div><dt data-t="q2">How do I remove site ads from track names and tags?</dt><dd data-t="q2d">The program removes web addresses, extra numbers and underscores from the file name, the artist and the title by itself.</dd></div>
+      <div><dt data-t="q3">How do I rename tracks without losing cues in Mixxx?</dt><dd data-t="q3d">Use MP3 Standardizer: it renames the files and updates their paths in the Mixxx library, so cues, loops, BPM and playlists stay.</dd></div>
+      <div><dt data-t="q4">Mixxx does not see my tracks after I moved a folder. What now?</dt><dd data-t="q4d">Close Mixxx and start MP3 Doctor. It finds the files in the new place and repairs the library.</dd></div>
+      <div><dt data-t="k3">Does the sound change?</dt><dd data-t="k3d">No, only the name, tags and cover do. The program checks this for every file.</dd></div>
+      <div><dt data-t="k4">Is my music uploaded anywhere?</dt><dd data-t="k4d">No. To find the album and cover, the artist and title are sent to online music catalogs; this can be turned off.</dd></div>
+      <div><dt data-t="k5">What if two files get the same name?</dt><dd data-t="k5d">The program asks which one to keep. If you merge them, the other file is deleted for good.</dd></div>
+      <div><dt data-t="k6">Which languages are there?</dt><dd data-t="k6d">English and Russian, switched in the window. Other languages can be added with one file.</dd></div>
     </dl>
   </div>
 </section>
@@ -240,11 +246,15 @@ const RU = {
  std:'Делает всё за один проход: приводит в порядок имена и теги, затем обновляет базу Mixxx.', std_for:'Для тех, кто играет в Mixxx',
  ren:'Только имена и теги: «Исполнитель - Название.mp3», без рекламы и лишних символов, с альбомом, годом, жанром и обложкой.', ren_for:'Для любой музыкальной коллекции, Mixxx не нужен',
  doc:'Сверяет базу Mixxx с файлами и исправляет её: находит перенесённые и переименованные треки, убирает дубли после пересканирования.', doc_for:'Если Mixxx потерял ваши треки',
- older:'Старые версии', guide:'Как установить и начать', know:'Полезно знать',
- k3:'Звук не меняется', k3d:'Меняются только имя, теги и обложка. Программа проверяет это у каждого файла.',
- k4:'Музыка остаётся у вас', k4d:'Файлы никуда не загружаются. Чтобы найти альбом и обложку, в музыкальные каталоги отправляются исполнитель и название; это можно отключить.',
- k5:'Если два файла получают одно имя', k5d:'Программа спросит, какой оставить. При слиянии второй файл удаляется навсегда.',
- k6:'Русский и английский', k6d:'Язык переключается в окне. Другие языки добавляются одним файлом.',
+ older:'Старые версии', guide:'Как установить и начать', know:'Вопросы и ответы',
+ q1:'Как массово переименовать MP3?', q1d:'Выберите папку в MP3 Renamer и нажмите одну кнопку. Все файлы получат имена вида «Исполнитель - Название.mp3», а теги заполнятся.',
+ q2:'Как убрать рекламу сайтов из названий и тегов?', q2d:'Программа сама удаляет адреса сайтов, лишние цифры и подчёркивания из имени файла, исполнителя и названия.',
+ q3:'Как переименовать треки и не потерять метки в Mixxx?', q3d:'Возьмите MP3 Standardizer: он переименует файлы и обновит пути в библиотеке Mixxx. Метки, лупы, BPM и плейлисты останутся.',
+ q4:'Mixxx не видит треки после переноса папки. Что делать?', q4d:'Закройте Mixxx и запустите MP3 Doctor. Он найдёт файлы на новом месте и исправит библиотеку.',
+ k3:'Меняется ли звук?', k3d:'Нет, меняются только имя, теги и обложка. Программа проверяет это у каждого файла.',
+ k4:'Загружается ли куда-то моя музыка?', k4d:'Нет. Чтобы найти альбом и обложку, в музыкальные каталоги отправляются исполнитель и название; это можно отключить.',
+ k5:'А если два файла получат одно имя?', k5d:'Программа спросит, какой оставить. При слиянии второй файл удаляется навсегда.',
+ k6:'Какие есть языки?', k6d:'Русский и английский, переключаются в окне. Другие языки добавляются одним файлом.',
  talk:'Нашли ошибку или есть идея?', talk_p:'Напишите, что вы делали и что произошло. Версия указана в заголовке окна.',
  msg:'Сообщение', mail:'Почта, если нужен ответ',
  license:'Открытый код, лицензия MIT', source:'Исходный код', mixxx:'Независимый проект, не связан с Mixxx',
