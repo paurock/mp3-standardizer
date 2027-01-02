@@ -113,7 +113,10 @@ def _maybe_check_updates(args):
         info = su.check_update(timeout=su.STARTUP_TIMEOUT)
     except Exception:  # не критично, приложение продолжает работу
         return
-    if not info.get('available'):
+    finally:
+        su.record_check()
+    # В JSON-режиме stdout должен содержать только JSON.
+    if getattr(args, 'json', False) or not info.get('available'):
         return
     print()
     print('=' * 60)

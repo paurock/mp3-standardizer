@@ -64,6 +64,7 @@ MAX_JSON_BYTES = 4 * 1024 * 1024
 
 # Возраст файловой блокировки, после которого она считается «зависшей».
 LOCK_STALE_AFTER = 10 * 60
+UPDATE_CHECK_INTERVAL = 24 * 60 * 60
 
 
 class UpdateError(Exception):
@@ -640,14 +641,33 @@ def install_update(target_exe, new_exe, backup_dir=None, expected_sha256=None,
         return report
     report['backup'] = backup
 
+    staged = ''
     try:
-        # Основной процесс уже завершился, поэтому EXE не занят и заменяется
-        # атомарно. Если по какой-то причине файл занят — операция падает,
-        # старая версия остаётся на месте.
-        os.replace(new_exe, target_exe)
+        # Сначала копируем файл на том же диске, что и target: os.replace()
+        # между разными томами Windows не поддерживается.
+        fd, staged = tempfile.mkstemp(
+            prefix='.' + base + '.', suffix='.update',
+            dir=os.path.dirname(target_exe) or os.curdir)
+        os.close(fd)
+        shutil.copy2(new_exe, staged)
+        staged_sha = sha256_file(staged)
+        if expected_sha256 and staged_sha.lower() != str(expected_sha256).lower():
+            raise UpdateError('SHA-256 временной копии не совпал — установка отменена')
+        os.replace(staged, target_exe)
+        staged = ''
+        try:
+            os.remove(new_exe)
+        except OSError:
+            pass
     except Exception as ex:
         report['error'] = f'не удалось заменить EXE: {ex}'
         return report
+    finally:
+        if staged and os.path.exists(staged):
+            try:
+                os.remove(staged)
+            except OSError:
+                pass
 
     try:
         installed_sha = sha256_file(target_exe)
@@ -772,12 +792,41 @@ def run_updater_cli(argv=None):
 # --------------------------------------------------------------------------- настройки
 
 
-def should_check(settings=None, disabled=False):
-    """Разрешена ли автоматическая проверка обновлений.
+def _update_state_path():
+    return os.path.join(paths.app_data_dir(), 'update_state.json')
 
-    ``disabled`` — разовый отказ (CLI-ключ --no-update-check). Постоянно
-    отключить можно в settings.json: {"update_check": false}.
-    """
+
+def record_check(now=None, state_path=None):
+    """Сохранить время последней автоматической проверки."""
+    path = state_path or _update_state_path()
+    state = {}
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict):
+            state = loaded
+    except (OSError, ValueError, TypeError):
+        pass
+    state['last_check'] = float(time.time() if now is None else now)
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix='.update_state_', suffix='.tmp', dir=folder)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(state, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, path)
+    finally:
+        try:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+        except OSError:
+            pass
+
+
+def should_check(settings=None, disabled=False, now=None, state_path=None):
+    """Разрешена ли автоматическая проверка, но не чаще одного раза в сутки."""
     if disabled:
         return False
     if settings is None:
@@ -787,9 +836,17 @@ def should_check(settings=None, disabled=False):
         except Exception:
             settings = {}
     try:
-        return bool(settings.get('update_check', True))
+        if not bool(settings.get('update_check', True)):
+            return False
     except Exception:
         return True
+    try:
+        with open(state_path or _update_state_path(), 'r', encoding='utf-8') as f:
+            last_check = float(json.load(f).get('last_check', 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return True
+    current = time.time() if now is None else float(now)
+    return current - last_check >= UPDATE_CHECK_INTERVAL
 
 
 def auto_check_enabled(disabled=False):

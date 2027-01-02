@@ -351,9 +351,17 @@ class UpdaterCliTests(unittest.TestCase):
 class SettingsGuardTests(unittest.TestCase):
     def test_should_check_respects_settings(self):
         self.assertFalse(su.should_check(settings={'update_check': False}))
-        self.assertTrue(su.should_check(settings={'update_check': True}))
+        self.assertTrue(su.should_check(settings={'update_check': True}, state_path='missing-state.json'))
         self.assertTrue(su.should_check(settings={}))
         self.assertFalse(su.should_check(disabled=True))
+
+    def test_should_check_throttles_for_24_hours(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'update_state.json')
+            self.assertTrue(su.should_check(settings={}, now=100, state_path=path))
+            su.record_check(now=100, state_path=path)
+            self.assertFalse(su.should_check(settings={}, now=100 + 86399, state_path=path))
+            self.assertTrue(su.should_check(settings={}, now=100 + 86400, state_path=path))
 
     def test_auto_check_env_off(self):
         with mock.patch.dict(os.environ, {'MP3STANDARDIZER_UPDATE_CHECK': '0'}):

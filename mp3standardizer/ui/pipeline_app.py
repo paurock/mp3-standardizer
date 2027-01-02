@@ -816,7 +816,10 @@ def _maybe_show_update(root):
         try:
             from ..core import selfupdate as su
             if su.should_check() and su.auto_check_enabled():
-                state['info'] = su.check_update(timeout=su.STARTUP_TIMEOUT)
+                try:
+                    state['info'] = su.check_update(timeout=su.STARTUP_TIMEOUT)
+                finally:
+                    su.record_check()
         except Exception:
             state['info'] = None
         finally:
