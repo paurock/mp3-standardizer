@@ -219,7 +219,7 @@ footer{margin-top:64px;padding-top:24px;border-top:1px solid #2c3c7c;color:var(-
 <script>
 // Web3Forms access key: messages go to the email it was created for. It is public by design.
 // While it is empty, the form opens a prefilled GitHub issue instead.
-const FORM_KEY = '';
+const FORM_KEY = '2032d149-3e8e-4c42-9227-bf407fb54af4';
 const REPO = 'paurock/mp3-standardizer';
 
 const RU = {
@@ -244,9 +244,11 @@ const RU = {
  license:'Открытый код, лицензия MIT', source:'Исходный код', mixxx:'Независимый проект, не связан с Mixxx',
  copied:'Скопировано', version:'Версия', mb:'МБ', send:'Отправить', github:'Продолжить на GitHub',
  github_hint:'Откроется GitHub с вашим текстом: там нужен аккаунт, а сообщение увидят все.',
+ via:'Сообщение придёт автору на почту через сервис Web3Forms.',
  sending:'Отправляем…', sent:'Сообщение отправлено.', failed:'Не удалось отправить. Проверьте интернет и попробуйте ещё раз: текст сохранён.'};
 const EN = {title:document.title, copied:'Copied', version:'Version', mb:'MB', send:'Send', github:'Continue on GitHub',
  github_hint:'GitHub opens with your text. You need an account there, and the message is public.',
+ via:'The message goes to the author by email through the Web3Forms service.',
  sending:'Sending…', sent:'The message is sent.', failed:'The message was not sent. Check the connection and try again: the text is still here.'};
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 $$('[data-t]').forEach(e => EN[e.dataset.t] = e.textContent);
@@ -264,7 +266,7 @@ function draw(){
   $('#pip').textContent = 'python3 -m pip install "git+https://github.com/'+REPO+(files.std.v ? '@v'+files.std.v : '')+'"';
   $('#send').textContent = FORM_KEY ? T.send : T.github;
   $('#mail').hidden = !FORM_KEY;
-  $('#status').textContent = status ? T[status] : FORM_KEY ? '' : T.github_hint;
+  $('#status').textContent = status ? T[status] : FORM_KEY ? T.via : T.github_hint;
 }
 function setLang(code, save){
   T = code === 'ru' ? RU : EN;
