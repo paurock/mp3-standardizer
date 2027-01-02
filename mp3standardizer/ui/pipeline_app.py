@@ -12,6 +12,7 @@ import traceback
 import tkinter as tk
 from tkinter import ttk, messagebox
 
+from .. import __version__
 from ..core import mixxx as mx
 from ..core import updater as up
 from ..core.pipeline import (collect_folder_mp3s, collect_selected_mp3s, common_folder,
@@ -32,6 +33,8 @@ class PipelineApp:
         self.pal = theme.apply_theme(root, palette)
         self.settings = load_settings()
         self.q = queue.Queue()
+        self.prefer_cued_var = tk.BooleanVar(
+            value=bool(self.settings.get('prefer_cued_conflict', False)))
         self.source_type = None          # 'folder' | 'files'
         self.source_folder = ''
         self.selected_files = []
@@ -43,7 +46,7 @@ class PipelineApp:
         self.details_visible = False
         self._tick = 0
 
-        self.root.title('Стандартизация MP3 и обновление Mixxx — по шагам')
+        self.root.title(f'Стандартизация MP3 и обновление Mixxx — по шагам · v{__version__}')
         self.root.geometry('1020x680')
         self.root.minsize(840, 600)
         self.root.columnconfigure(0, weight=1)
@@ -121,11 +124,15 @@ class PipelineApp:
         ttk.Checkbutton(
             opts, text='Искать альбом / год / жанр / обложку в Deezer и iTunes',
             variable=self.online_var).grid(row=1, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        ttk.Checkbutton(
+            opts, text='При конфликте автоматически оставлять файл с метками Mixxx',
+            variable=self.prefer_cued_var, command=self._save_conflict_preference
+        ).grid(row=2, column=0, columnspan=2, sticky='w', pady=(6, 0))
         ttk.Label(
             opts, style='Muted.TLabel', wraplength=900, justify='left',
             text='Нумерация идёт по выбранным трекам в порядке времени добавления файла. '
                  'Звук не изменяется — только имя, теги и обложка.').grid(
-            row=2, column=0, columnspan=2, sticky='w', pady=(8, 0))
+            row=3, column=0, columnspan=2, sticky='w', pady=(8, 0))
 
     def _build_step2(self):
         f = self._make_step_frame()
@@ -355,7 +362,12 @@ class PipelineApp:
         self._reset_log()
         self._show_step(1)
 
+    def _save_conflict_preference(self):
+        self.settings['prefer_cued_conflict'] = bool(self.prefer_cued_var.get())
+        save_settings(self.settings)
+
     def _on_close(self):
+        self._save_conflict_preference()
         if self.running:
             messagebox.showwarning(
                 'Идёт обработка', 'Дождитесь окончания работы — окно пока нельзя закрыть.', parent=self.root)
@@ -580,6 +592,8 @@ class PipelineApp:
         folder = self.source_folder or common_folder(files)
         number = bool(self.number_var.get())
         online = bool(self.online_var.get())
+        prefer_cued = bool(self.prefer_cued_var.get())
+        self._save_conflict_preference()
         n_files = len(files)
 
         self.running = True
@@ -619,7 +633,7 @@ class PipelineApp:
                 payload = run_pipeline(
                     files, folder, do_db=do_db, number=number, online=online,
                     log=log_cb, progress=prog_cb, conflict_resolver=resolve_conflict,
-                    stage=stage_cb, plan_ts=planned_ts)
+                    stage=stage_cb, plan_ts=planned_ts, prefer_cued=prefer_cued)
                 self.q.put(('done', payload))
             except (Exception, SystemExit) as ex:
                 if isinstance(ex, SystemExit):

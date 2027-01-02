@@ -14,10 +14,11 @@ from . import theme
 def run_gui():
     import tkinter as tk
     from tkinter import ttk, messagebox, filedialog
+    from .. import __version__
 
     root = tk.Tk()
     theme.apply_theme(root)
-    root.title('Обновить пути в Mixxx — по журналу стандартизации')
+    root.title(f'Обновить пути в Mixxx — по журналу стандартизации · v{__version__}')
     root.geometry('1100x680')
     root.minsize(900, 580)
     root.columnconfigure(0, weight=1)
