@@ -314,16 +314,20 @@ def format_result(result):
 
 
 def quick_check(db_path=None, log_path=None):
-    """Fast check for the start of the program (reads no MP3 files): is healing worth offering?"""
+    """Fast check for the start of the program (reads no MP3 files).
+
+    Returns 'steps' (a file step was interrupted: heal first), 'database' (the next run or
+    healing will bring the database up to date) or '' (nothing was noticed).
+    """
     log_path = log_path or mx.default_rename_log()
     if not os.path.isfile(log_path) or is_run_active():
-        return False
+        return ''
     if open_steps(log_path, unfinished_sessions()):
-        return True
+        return 'steps'
     library = mx.MixxxDB(db_path)
     try:
         if library.error:
-            return False
+            return ''
         locations = library.load_locations()
         renames, _ = up.load_log_entries(log_path)
         for entry in renames:
@@ -331,7 +335,7 @@ def quick_check(db_path=None, log_path=None):
             if old_key != new_key and old_key in locations \
                     and os.path.isfile(mx.from_db_path(entry['new_path'])) \
                     and not os.path.exists(mx.from_db_path(entry['old_path'])):
-                return True
-        return False
+                return 'database'
+        return ''
     finally:
         library.close()

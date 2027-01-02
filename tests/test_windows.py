@@ -129,7 +129,10 @@ class WindowTests(unittest.TestCase):
         root, app = self.open_pipeline()
         app.check_state()
         self.pump(root, lambda: app.banner.winfo_manager())
-        app.open_heal()
+        self.assertEqual(app.banner.cget('text'), 'You can start working')
+        self.assertEqual(app.banner_heal.cget('text'), 'Only update the database')
+        self.assertFalse(app.banner_continue.winfo_manager())
+        app.banner_heal.invoke()
         dialog = next(w for w in root.winfo_children() if w.winfo_class() == 'Toplevel')
         heal_button = next(w for w in _all_widgets(dialog) if w.winfo_class() == 'TButton'
                            and w.cget('text') == 'Heal')
@@ -139,6 +142,35 @@ class WindowTests(unittest.TestCase):
         self.pump(root, lambda: 'Healing is finished' in text.get('1.0', 'end'))
         self.assertTrue(heal_dialog.heal.is_healthy(heal_dialog.heal.diagnose()))
         dialog.destroy()
+        app._on_close()
+
+    def test_language_can_be_switched_on_any_step(self):
+        root, app = self.open_pipeline()
+        app.db_var.set(False)
+
+        def switch(code):
+            self.assertFalse(app.language.box.instate(['disabled']))
+            app.language.box.current([c for c, _ in app.language.languages].index(code))
+            app.language.box.event_generate('<<ComboboxSelected>>')
+            self.pump(root, lambda: i18n.current_language() == code)
+            root.update()
+        for step in (1, 2, 3):
+            app._show_step(step)
+            switch('ru' if step % 2 else 'en')
+            self.assertEqual((app.current_step, len(app.checked)), (step, 3))
+        app._start_run()
+        switch('en')  # during the run
+        self.assertEqual(app.current_step, 4)
+        self.wait(root, app)
+        self.assertEqual(app.final_title_var.get(), 'All done!')
+        self.assertEqual(len(os.listdir(self.music)), 3)
+        app._toggle_details()
+        text = app.details_text.get('1.0', 'end')
+        switch('ru')
+        self.assertEqual(app.final_title_var.get(), i18n.tr('All done!'))
+        self.assertNotEqual(app.final_title_var.get(), 'All done!')
+        self.assertEqual((app.details_visible, app.details_text.get('1.0', 'end')), (True, text))
+        self.assertEqual(app.next_btn.cget('text'), i18n.tr('Start over'))
         app._on_close()
 
     def test_conflict_dialog_of_a_minimized_window_is_shown(self):

@@ -2,6 +2,17 @@
 
 All notable changes. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The message on the first step says what to do. If the Mixxx database only lags behind the files, it says that you can start working: the database is updated at the end of the run. One button is offered instead of several.
+- The language selector is labeled in English too, so it can be found in any language.
+
+### Fixed
+
+- The language could be changed only on the first step; on the other steps and during a run a click on the selector did nothing. Now it works at any moment and keeps the step, the progress and the result.
+
 ## [1.2.0] - 2027-01-02
 
 ### Added
