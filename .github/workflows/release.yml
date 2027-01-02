@@ -41,6 +41,11 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
+      - name: Generate Windows version resources
+        shell: pwsh
+        run: |
+          python -c "from mp3standardizer.core.win_version import write_version_file; write_version_file('cli_version.txt', 'MP3 Standardizer command line', 'mp3std_cli', 'mp3std_cli.exe'); write_version_file('gui_version.txt', 'MP3 Standardizer graphical interface', 'mp3std_gui', 'mp3std_gui.exe'); write_version_file('updater_version.txt', 'MP3 Standardizer updater', 'mp3std_updater', 'mp3std_updater.exe')"
+
       - name: Create PyInstaller entry point for CLI
         shell: pwsh
         run: |
@@ -76,17 +81,17 @@ jobs:
       - name: Build Windows CLI executable
         run: >-
           python -m PyInstaller --noconfirm --clean --onefile
-          --name mp3std_cli --collect-submodules mp3standardizer entry_cli.py
+          --name mp3std_cli --version-file cli_version.txt --collect-submodules mp3standardizer entry_cli.py
 
       - name: Build Windows GUI executable
         run: >-
           python -m PyInstaller --noconfirm --clean --onefile --windowed
-          --name mp3std_gui --collect-submodules mp3standardizer entry_gui.py
+          --name mp3std_gui --version-file gui_version.txt --collect-submodules mp3standardizer entry_gui.py
 
       - name: Build Windows updater executable
         run: >-
           python -m PyInstaller --noconfirm --clean --onefile --windowed
-          --name mp3std_updater --collect-submodules mp3standardizer entry_updater.py
+          --name mp3std_updater --version-file updater_version.txt --collect-submodules mp3standardizer entry_updater.py
 
       - name: Smoke test CLI executable
         shell: pwsh
@@ -109,7 +114,7 @@ jobs:
           $exe = (Resolve-Path .\dist\mp3std_updater.exe).Path
           $psi = [System.Diagnostics.ProcessStartInfo]::new()
           $psi.FileName = $exe
-          $psi.Arguments = '--help'
+          $psi.Arguments = '--version'
           $psi.UseShellExecute = $false
           $psi.RedirectStandardOutput = $true
           $psi.RedirectStandardError = $true
@@ -127,9 +132,22 @@ jobs:
             throw "Updater --help exited with code $($p.ExitCode): $stderr"
           }
           if ($stdout -notmatch 'mp3std_updater') {
-            throw "Updater --help output is missing program name"
+            throw "Updater --version output is missing program name"
           }
-          Write-Host "Updater executable present"
+          Write-Host "Updater version command passed"
+
+      - name: Verify Windows executable version resources
+        shell: pwsh
+        run: |
+          $version = python -c "from mp3standardizer import __version__; print(__version__)"
+          foreach ($name in @('mp3std_cli.exe', 'mp3std_gui.exe', 'mp3std_updater.exe')) {
+            $path = Join-Path '.\\dist' $name
+            $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $path).Path)
+            if ($info.ProductVersion -ne $version -or $info.FileVersion -ne $version) {
+              throw "$name version mismatch: Product=$($info.ProductVersion), File=$($info.FileVersion), package=$version"
+            }
+          }
+          Write-Host "All executable version resources match package version $version"
 
       - name: Create checksums
         shell: pwsh
