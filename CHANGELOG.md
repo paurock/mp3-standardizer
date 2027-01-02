@@ -2,6 +2,14 @@
 
 Все заметные изменения проекта. Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — по [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.1.3] — 2027-01-02
+
+### Изменено
+
+- Версия пакета: `1.1.3` (`pyproject.toml`, `mp3standardizer/__init__.py`).
+- Релизная сборка включает механизм автообновления: в релиз добавлен `mp3std_updater.exe` и его контрольная сумма в `SHA256SUMS.txt`.
+- `target_asset_name`: корректное определение имени EXE по Windows- и POSIX-путям (тесты проходят на Linux/macOS).
+
 ## [1.1.2] — 2027-01-01
 
 ### Добавлено
