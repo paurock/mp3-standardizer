@@ -108,4 +108,6 @@ mp3std update-db --apply --yes
 
 ## Development
 
+**Before you write or change code, read [STANDARD.md](STANDARD.md)**: principles, code style, safety, interface, tests, releases and a checklist for a new program.
+
 Tests: `python -m unittest discover -s tests`. Languages: `python tools/i18n_tool.py check`. Architecture and rules: [CONTRIBUTING.md](CONTRIBUTING.md). Options shared by both programs are defined in `mp3standardizer/cli_common.py`, those of `mp3std` in `mp3standardizer/cli.py`.

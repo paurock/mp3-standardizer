@@ -2,6 +2,8 @@
 
 Code, comments, documentation and commit messages are in English. Interface text is English in the code and translated through language packs.
 
+The rules for all programs of the family are in [STANDARD.md](STANDARD.md). Read it before you add a program or change the interface.
+
 ## Reporting a bug
 
 Open an issue with the program name and version (`--version`), the Python version if you run from source, the Mixxx version, the steps to reproduce and the error text. Leave out personal paths and do not attach your music database.
