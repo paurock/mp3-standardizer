@@ -24,6 +24,7 @@ updater-EXE (``mp3std_updater.exe``, см. ``run_updater_cli``).
 """
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -739,15 +740,42 @@ def _updater_log(message):
         pass
 
 
+def _safe_std_stream(stream):
+    """Подготовить stdout/stderr для windowed-сборки PyInstaller.
+
+    Поток может быть None (нет консоли) или текстовым потоком с кодировкой
+    вроде cp1252, которая не умеет печатать русский текст (``--help``,
+    сообщения об ошибках argparse падали с UnicodeEncodeError и вешали
+    процесс из-за модального окна с трейсбеком). Возвращает поток, который
+    безопасно пишет в UTF-8 с заменой непечатаемых символов.
+    """
+    if stream is None:
+        try:
+            return open(os.devnull, 'w', encoding='utf-8')
+        except Exception:
+            return stream
+    try:
+        stream.reconfigure(encoding='utf-8', errors='replace')
+        return stream
+    except Exception:
+        pass
+    buffer = getattr(stream, 'buffer', None)
+    if buffer is not None:
+        try:
+            return io.TextIOWrapper(buffer, encoding='utf-8', errors='replace',
+                                    line_buffering=True)
+        except Exception:
+            pass
+    return stream
+
+
 def run_updater_cli(argv=None):
     """Точка входа mp3std_updater.exe. Дождаться приложения, заменить EXE,
     запустить новую версию. Коды: 0 — успех, 1 — ошибка/отказ."""
-    # В windowed-сборке PyInstaller stdout/stderr могут быть None — argparse
-    # и print не должны из-за этого падать.
-    if sys.stdout is None:
-        sys.stdout = open(os.devnull, 'w', encoding='utf-8')
-    if sys.stderr is None:
-        sys.stderr = open(os.devnull, 'w', encoding='utf-8')
+    # В windowed-сборке PyInstaller stdout/stderr могут быть None или с
+    # не-UTF-8 кодировкой — argparse и print не должны из-за этого падать.
+    sys.stdout = _safe_std_stream(sys.stdout)
+    sys.stderr = _safe_std_stream(sys.stderr)
     ap = argparse.ArgumentParser(
         prog='mp3std_updater',
         description='MP3 Standardizer updater: заменяет EXE приложения после его закрытия.')

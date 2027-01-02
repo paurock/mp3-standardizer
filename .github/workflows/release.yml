@@ -106,10 +106,29 @@ jobs:
       - name: Smoke test updater executable
         shell: pwsh
         run: |
-          if (-not (Test-Path .\dist\mp3std_updater.exe)) {
-            throw "Updater executable missing"
+          $exe = (Resolve-Path .\dist\mp3std_updater.exe).Path
+          $psi = [System.Diagnostics.ProcessStartInfo]::new()
+          $psi.FileName = $exe
+          $psi.Arguments = '--help'
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.CreateNoWindow = $true
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $stdoutTask = $p.StandardOutput.ReadToEndAsync()
+          $stderrTask = $p.StandardError.ReadToEndAsync()
+          if (-not $p.WaitForExit(30000)) {
+            $p.Kill($true)
+            throw "Updater --help did not finish within 30 seconds"
           }
-          .\dist\mp3std_updater.exe --help | Out-Null
+          $stdout = $stdoutTask.GetAwaiter().GetResult()
+          $stderr = $stderrTask.GetAwaiter().GetResult()
+          if ($p.ExitCode -ne 0) {
+            throw "Updater --help exited with code $($p.ExitCode): $stderr"
+          }
+          if ($stdout -notmatch 'mp3std_updater') {
+            throw "Updater --help output is missing program name"
+          }
           Write-Host "Updater executable present"
 
       - name: Create checksums
